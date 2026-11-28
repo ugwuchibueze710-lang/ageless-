@@ -1583,22 +1583,26 @@ on('POST', '/it/report', async ({ env, request }) => {
 });
 
 // ---------- developer IT page ----------
-// ---------- monthly bill from Black Daddy Tech (Natan + developer only) ----------
+// ---------- monthly bill from Black Daddy Tech ----------
 // The bill, the price and the invoices live in BDT; this only shows them and opens Stripe's own pages.
+// Who pays: Natan (main) and staff he gave full access (owners). The developer only sees paid / not paid.
+// Employees with limited access don't see the bill at all.
+const billPayer = (me) => me.kind === 'main' || (me.role === 'owner' && me.kind !== 'developer');
 async function requireBillingViewer(env, request) {
   const me = await requireStaff(env, request);
-  if (me.kind !== 'main' && me.kind !== 'developer') fail(403, 'Only Natan can see the website bill.');
+  if (!billPayer(me) && me.kind !== 'developer') fail(403, 'Only the store owner can see the website bill.');
   return me;
 }
 on('GET', '/admin/billing', async ({ env, request }) => {
-  await requireBillingViewer(env, request);
+  const me = await requireBillingViewer(env, request), viewOnly = !billPayer(me);
   let r;
-  try { r = await bdt.callBdt(env, '/api/connect/billing', { action: 'status' }); } catch { return json({ on: false, offline: true }); }
-  if (r.skipped || !r.data || r.status >= 400) return json({ on: false, offline: !r.skipped });
-  return json(r.data);
+  try { r = await bdt.callBdt(env, '/api/connect/billing', { action: 'status' }); } catch { return json({ on: false, offline: true, viewOnly }); }
+  if (r.skipped || !r.data || r.status >= 400) return json({ on: false, offline: !r.skipped, viewOnly });
+  return json({ ...r.data, viewOnly, canPay: viewOnly ? false : r.data.canPay });
 });
 on('POST', '/admin/billing', async ({ env, request }) => {
   const me = await requireBillingViewer(env, request); const b = await readJson(request);
+  if (!billPayer(me)) fail(403, 'Only the store owner pays the website bill. You can see if it is paid.');
   const action = ['pay', 'autopay_on', 'autopay_off', 'card'].includes(b.action) ? b.action : fail(400, 'Unknown billing action.');
   let r;
   try { r = await bdt.callBdt(env, '/api/connect/billing', { action, returnUrl: `${siteUrl(request, env)}/admin/#/billing` }, 15000); }

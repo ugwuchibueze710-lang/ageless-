@@ -318,8 +318,11 @@
   function billDate(iso, short) { return iso ? new Date(iso).toLocaleDateString(ADMIN_I18N.lang === 'he' ? 'he-IL' : 'en-US', { month: short ? 'short' : 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : ''; }
   function billWhen(days) { return days === 0 ? 'today' : days === 1 ? 'tomorrow' : days > 1 ? 'in ' + days + ' days' : (-days) + ' day' + (days === -1 ? '' : 's') + ' late'; }
   // Reminder on Home: from 7 days before the due date (stronger at 2 days), and when overdue. Autopay: a gentle note only.
+  // Natan and staff with full access pay the bill. The developer only sees whether it's paid. Other staff see nothing.
+  function billPayer() { return me.kind === 'main' || (me.role === 'owner' && me.kind !== 'developer'); }
+  function billViewer() { return billPayer() || me.kind === 'developer'; }
   function billBanner() {
-    var box = $('#billBanner'); if (!box || (me.kind !== 'main' && me.kind !== 'developer')) return;
+    var box = $('#billBanner'); if (!box || !billPayer()) return;
     api('/admin/billing').then(function (b) {
       if (!b || !b.on || b.daysUntilDue > 7 || b.state === 'paid') return;
       var late = b.daysUntilDue < 0, soon = b.daysUntilDue <= 2;
@@ -330,7 +333,7 @@
     }).catch(function () {});
   }
   function viewBilling() {
-    if (me.kind !== 'main' && me.kind !== 'developer') { app.innerHTML = '<p class="alert">Only Natan can see the website bill.</p>'; return; }
+    if (!billViewer()) { app.innerHTML = '<p class="alert">Only the store owner can see the website bill.</p>'; return; }
     var q = new URLSearchParams((location.hash.split('?')[1]) || '');
     api('/admin/billing').then(function (b) {
       var flash = q.get('billing') === 'paid' ? '<div class="alert ok">Thank you! Your payment went through. The invoice appears below in a moment.</div>'
@@ -340,10 +343,11 @@
         app.innerHTML = '<h1>Website bill</h1>' + flash + '<div class="card"><p>' + (b.offline ? 'The bill could not be loaded right now. Please try again later.' : 'There is no bill for this website right now.') + '</p><p class="muted small">Your website is built, hosted and managed by Black Daddy Tech.</p></div>';
         return;
       }
-      var late = b.daysUntilDue < 0, st = b.autopay ? ['b-ok', 'Autopay on'] : late ? ['b-bad', 'Overdue'] : b.state === 'due_soon' ? ['b-warn', 'Due ' + billWhen(b.daysUntilDue)] : ['b-ok', 'Paid'];
+      var late = b.daysUntilDue < 0, st = b.autopay ? ['b-ok', 'Autopay on'] : late ? ['b-bad', b.viewOnly ? 'Not paid' : 'Overdue'] : b.state === 'due_soon' ? ['b-warn', b.viewOnly ? 'Pending' : 'Due ' + billWhen(b.daysUntilDue)] : b.state === 'never_paid' ? ['b-warn', 'Not due yet'] : ['b-ok', 'Paid'];
       var lines = b.plan.lines.map(function (l) { return '<tr><td>' + esc(l.label) + '</td><td class="right">' + money(l.cents) + '</td></tr>'; }).join('');
       var actions = '';
-      if (!b.paymentsReady) actions = '<p class="muted small">Online payment is being set up by Black Daddy Tech. You can pay as soon as it is ready.</p>';
+      if (b.viewOnly) actions = '<p class="muted small">View only. The store owner pays this bill from their own login.</p>';
+      else if (!b.paymentsReady) actions = '<p class="muted small">Online payment is being set up by Black Daddy Tech. You can pay as soon as it is ready.</p>';
       else if (b.autopay) actions = '<p class="small">Your card is charged automatically on the ' + esc(b.plan.billDayLabel) + ' of every month. You get an invoice by email each time.</p><div class="row"><button class="btn" data-bill="card">Update card</button><button class="btn" data-bill="autopay_off">Turn off autopay</button></div>';
       else {
         actions = (b.canPay ? '<button class="btn primary big" data-bill="pay">Pay ' + money(b.plan.totalCents) + ' now</button>' : '<p class="small">Paid — thank you. The next bill opens on ' + billDate(b.payOpensOn) + '.</p>') +
@@ -1055,7 +1059,7 @@
     if (can('orders')) links.push(['#/outbox', 'Emails']);
     if (can('settings')) links.push(['#/settings', 'Settings & Square']);
     if (can('staff')) links.push(['#/staff', 'Staff & employee access'], ['#/activity', 'Staff activity']);
-    if (me.kind === 'main' || me.kind === 'developer') links.push(['#/billing', 'Website bill (Black Daddy Tech)']);
+    if (billViewer()) links.push(['#/billing', 'Website bill (Black Daddy Tech)']);
     if (me.kind === 'developer') links.push(['#/it', 'IT (developer)'], ['#/log', 'System log']);
     if (me.role === 'owner') links.push(['#/home?guide=1', 'Welcome guide (Square + workers)']);
     app.innerHTML = '<h1>More</h1><div class="list">' + links.map(function (l) { return '<a class="item" style="grid-template-columns:1fr" href="' + l[0] + '"><span class="t">' + l[1] + '</span></a>'; }).join('') +
