@@ -381,7 +381,6 @@ html[dir="rtl"] .badge-st{left:auto;right:12px}html[dir="rtl"] .badge-st.feat{ri
 /* hanging items sway a little on their pin; ledge items settle */
 .card.wall .w-obj.pin{align-items:flex-start}
 .card.wall .w-obj.pin img{max-height:330px;transform-origin:50% 4%}
-.card.wall:hover .w-obj.pin img{animation:sway 1.6s ease-in-out}
 @keyframes sway{0%{transform:rotate(0)}25%{transform:rotate(3deg)}55%{transform:rotate(-2deg)}80%{transform:rotate(1deg)}100%{transform:rotate(0)}}
 .card.wall .w-obj.shelf.wide img{max-height:200px}
 .card.wall .w-obj.photo img{max-height:260px;border-radius:12px;border:6px solid #f4efe6;box-shadow:0 16px 30px rgba(0,0,0,.55);transform:rotate(-2deg)}
@@ -429,9 +428,7 @@ html[dir="rtl"] .badge-st{left:auto;right:12px}html[dir="rtl"] .badge-st.feat{ri
 
 /* neon light on the products: rim light from the plaque's tube + drifting light from the floating AGELESS neon */
 .card.wall .w-pic{position:relative;display:inline-block;line-height:0;max-width:100%}
-.card.wall .w-obj.pin .w-pic{transform-origin:50% 4%}
-.card.wall:hover .w-obj.pin .w-pic{animation:sway 1.6s ease-in-out}
-.card.wall:hover .w-obj.pin img{animation:none}
+.card.wall .w-obj.pin .w-pic{transform-origin:50% 4%;will-change:transform}
 .w-lit{position:absolute;inset:0;pointer-events:none;-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;mix-blend-mode:screen}
 .w-lit.rim{background:linear-gradient(270deg,rgba(238,228,255,.62) 0%,rgba(206,184,255,.34) 14%,rgba(185,160,255,.12) 30%,transparent 46%);
   animation:neonHum 6s ease-in-out infinite}

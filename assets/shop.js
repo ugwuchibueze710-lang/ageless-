@@ -41,7 +41,7 @@
     var q=(qIn.value||'').trim().toLowerCase();
     var list=PRODUCTS.filter(function(p){ return (cur==='all'||p.category===cur) && (!q || (p.name+' '+(p.description||'')+' '+(p.category_name||'')).toLowerCase().indexOf(q)>=0); });
     if(!list.length){ grid.innerHTML='<p class="shop-msg">'+(PRODUCTS.length?'Nothing matches that. Try another word or category.':'New toys are coming soon — visit the store to see everything on the shelves.')+'</p>'; return; }
-    grid.classList.add('wall-grid'); grid.innerHTML=list.map(function(p,i){ return cardHtml(p,i,0); }).join('');
+    grid.classList.add('wall-grid'); grid.innerHTML=list.map(function(p,i){ return cardHtml(p,i,0); }).join(''); swingCollect();
   }
   // Studio objects: the product cut out of the store's own photo, hanging on a pin or sitting on a ledge.
   // Used only while the product still has the photo the object was made from (a new upload shows the new photo).
@@ -86,6 +86,35 @@
           '<span class="pl-rule"></span><span class="c-price">'+price+'</span>'+btn+
         '</div></div></article>';
   }
+  // ---------- hanging items swing on their pin as the page scrolls (damped pendulum) ----------
+  var SW=[], swRaf=0, swLastY=window.scrollY, swLastT=0, swVel=0;
+  var swReduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function swingCollect(){
+    SW=[].slice.call(document.querySelectorAll('.card.wall .w-obj.pin .w-pic')).map(function(el,i){
+      var it={el:el,a:0,v:0,f:0.85+((i*37)%30)/100}; // same motion, each piece a little different in weight
+      el.parentNode.addEventListener('mouseenter',function(){ it.v+=it.f*55; swingKick(); });
+      return it;
+    });
+  }
+  function swingStep(t){
+    var dt=Math.min(0.05,(t-(swLastT||t))/1000)||0.016; swLastT=t;
+    var y=window.scrollY, sv=(y-swLastY)/dt; swLastY=y;
+    swVel+=(sv-swVel)*Math.min(1,dt*12);                       // smoothed scroll speed (px/s)
+    var lean=Math.max(-13,Math.min(13,-swVel/220)), busy=Math.abs(swVel)>2;
+    var vh=window.innerHeight;
+    SW.forEach(function(it){
+      var r=it.el.getBoundingClientRect(); if(r.bottom<-50||r.top>vh+50){ if(it.a){ it.a=0; it.v=0; it.el.style.transform=''; } return; }
+      var acc=-62*(it.a-lean*it.f)-3.6*it.v;                    // spring to the lean, light air damping
+      it.v+=acc*dt; it.a+=it.v*dt;
+      if(Math.abs(it.a)>16) it.a=16*Math.sign(it.a);
+      if(Math.abs(it.a)>0.02||Math.abs(it.v)>0.05) busy=true;
+      it.el.style.transform='rotate('+it.a.toFixed(2)+'deg)';
+    });
+    swRaf=busy?requestAnimationFrame(swingStep):0; if(!busy) swLastT=0;
+  }
+  function swingKick(){ if(!swReduce&&!swRaf&&SW.length){ swLastT=0; swRaf=requestAnimationFrame(swingStep); } }
+  window.addEventListener('scroll',swingKick,{passive:true});
+
   // ---------- best sellers (top 5 by real sales; the server sends ids in rank order, never numbers) ----------
   var BEST=[], bestBox=$('best'), bestRow=$('bestRow');
   function renderBest(){
