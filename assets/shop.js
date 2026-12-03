@@ -41,19 +41,49 @@
     var q=(qIn.value||'').trim().toLowerCase();
     var list=PRODUCTS.filter(function(p){ return (cur==='all'||p.category===cur) && (!q || (p.name+' '+(p.description||'')+' '+(p.category_name||'')).toLowerCase().indexOf(q)>=0); });
     if(!list.length){ grid.innerHTML='<p class="shop-msg">'+(PRODUCTS.length?'Nothing matches that. Try another word or category.':'New toys are coming soon — visit the store to see everything on the shelves.')+'</p>'; return; }
-    grid.innerHTML=list.map(function(p,i){ return cardHtml(p,i,0); }).join('');
+    grid.classList.add('wall-grid'); grid.innerHTML=list.map(function(p,i){ return cardHtml(p,i,0); }).join('');
+  }
+  // Studio objects: the product cut out of the store's own photo, hanging on a pin or sitting on a ledge.
+  // Used only while the product still has the photo the object was made from (a new upload shows the new photo).
+  var STUDIO={
+    'keychains':{src:'assets/img/studio/keychains.webp',from:'/api/img/12',kind:'pin',title:'Zootopia'},
+    'shoe-charms':{src:'assets/img/studio/shoe-charms.webp',from:'/api/img/14',kind:'pin',title:'Anime'},
+    'lavender-bear':{src:'assets/img/studio/lavender-bear.webp',from:'/api/img/15',kind:'shelf',title:'Lilo & Stitch'},
+    'yellow-duck':{src:'assets/img/studio/yellow-duck.webp',from:'/assets/img/toys/yellow-duck.jpg',kind:'shelf',title:'Pok\u00e9mon'},
+    'rainbow-plush':{src:'assets/img/studio/rainbow-plush.webp',from:'/assets/img/toys/rainbow-plush.jpg',kind:'shelf',title:'Lilo & Stitch'},
+    'mini-plush':{src:'assets/img/studio/mini-plush.webp',from:'/assets/img/toys/mini-plush.jpg',kind:'shelf',title:'Lilo & Stitch'},
+    'spooky-bunny':{src:'assets/img/studio/spooky-bunny.webp',from:'/assets/img/toys/spooky-bunny.jpg',kind:'shelf'},
+    'figures':{src:'assets/img/studio/figures.webp',from:'/assets/img/toys/figures.jpg',kind:'shelf wide',title:'Anime'}
+  };
+  function studio(p){
+    var s=STUDIO[p.slug], first=(p.images[0]||'').split('?')[0];
+    return s && first && first.replace(/^\//,'')===s.from.replace(/^\//,'') ? s : null;
   }
   function cardHtml(p,i,rank){
       var v=p.variations[0], st=stockLabel(p), multi=p.variations.length>1, ok=p.variations.some(canAdd);
       var lp=p.variations.filter(function(x){return x.price_cents===p.min_price_cents;})[0].list_cents;
       var price=(multi&&p.variations.some(function(x){return x.price_cents!==p.min_price_cents;})?'From ':'')+(lp?'<s>'+money(lp)+'</s> ':'')+money(p.min_price_cents);
-      return '<article class="card enter'+(ok?'':' sold')+'" style="animation-delay:'+(i*60)+'ms" data-id="'+p.id+'">'+
-        '<div class="c-img" data-open="'+p.id+'"><img src="'+esc(p.images[0]||'assets/img/logo-sm.png')+'" alt="'+esc(p.name)+'" loading="lazy"><span class="shine"></span>'+
-        (st?'<span class="badge-st '+st.cls+'">'+st.t+'</span>':'')+(rank?'<span class="rank r'+rank+'"><b>#'+rank+'</b> Best Seller</span>':(p.featured?'<span class="badge-st feat">★ Featured</span>':''))+'</div>'+
-        '<div class="c-body"><h3 class="c-name"><a href="#p/'+esc(p.slug)+'" data-open="'+p.id+'">'+esc(p.name)+'</a></h3><p class="c-note">'+esc(p.description||'')+'</p>'+
-        '<div class="c-row"><span class="c-price">'+price+'</span>'+
-        (multi?'<button class="btn btn-neon" data-open="'+p.id+'"'+(ok?'':' disabled')+'>'+(ok?'Choose':'Sold out')+'</button>'
-              :'<button class="btn btn-neon add" data-v="'+v.id+'"'+(ok?'':' disabled')+'>'+(ok?'Add to Cart':(v.available===0?'Sold out':'In store'))+'</button>')+
+      var btn=multi?'<button class="btn btn-neon" data-open="'+p.id+'"'+(ok?'':' disabled')+'>'+(ok?'Choose':'Sold out')+'</button>'
+              :'<button class="btn btn-neon add" data-v="'+v.id+'"'+(ok?'':' disabled')+'>'+(ok?'Add to Cart':(v.available===0?'Sold out':'In store'))+'</button>';
+      var badges=(st?'<span class="badge-st '+st.cls+'">'+st.t+'</span>':'')+(rank?'<span class="rank r'+rank+'"><b>#'+rank+'</b> Best Seller</span>':(p.featured?'<span class="badge-st feat">★ Featured</span>':''));
+      if(rank){
+        return '<article class="card enter'+(ok?'':' sold')+'" style="animation-delay:'+(i*60)+'ms" data-id="'+p.id+'">'+
+          '<div class="c-img" data-open="'+p.id+'"><img src="'+esc(p.images[0]||'assets/img/logo-sm.png')+'" alt="'+esc(p.name)+'" loading="lazy"><span class="shine"></span>'+badges+'</div>'+
+          '<div class="c-body"><h3 class="c-name"><a href="#p/'+esc(p.slug)+'" data-open="'+p.id+'">'+esc(p.name)+'</a></h3><p class="c-note">'+esc(p.description||'')+'</p>'+
+          '<div class="c-row"><span class="c-price">'+price+'</span>'+btn+'</div></div></article>';
+      }
+      // the wall: the product itself on the page, with its neon plaque beside it
+      var s=studio(p), img=s?s.src:p.images[0], kind=s?s.kind:(img?'photo':'none');
+      // the neon light falls only on the product itself: the light layers are masked by the product's own outline
+      var m=s?' style="-webkit-mask-image:url('+esc(img)+');mask-image:url('+esc(img)+')"':'';
+      var obj=img?'<div class="c-img w-obj '+kind+'" data-open="'+p.id+'"><span class="w-pic"><img src="'+esc(img)+'" alt="'+esc(p.name)+'" loading="lazy">'+
+                   (s?'<span class="w-lit rim"'+m+'></span><span class="w-lit amb"'+m+'></span>':'')+'</span><span class="shine"></span>'+badges+'</div>'
+                 :'<div class="w-obj none">'+badges+'</div>';
+      return '<article class="card wall enter'+(ok?'':' sold')+(img?'':' noimg')+'" style="animation-delay:'+(i*70)+'ms" data-id="'+p.id+'">'+obj+
+        '<div class="plaque"><div class="pl-in">'+
+          (s&&s.title?'<span class="pl-title">'+esc(s.title)+'</span>':'')+
+          '<h3 class="c-name"><a href="#p/'+esc(p.slug)+'" data-open="'+p.id+'">'+esc(p.name)+'</a></h3>'+
+          '<span class="pl-rule"></span><span class="c-price">'+price+'</span>'+btn+
         '</div></div></article>';
   }
   // ---------- best sellers (top 5 by real sales; the server sends ids in rank order, never numbers) ----------
@@ -303,7 +333,8 @@
 
   // ---------- load ----------
   function index(d){
-    PRODUCTS=d.products; CATS=d.categories; BEST=d.bestsellers||[]; VAR={}; PROD={};
+    // products without a photo stay in the admin but are not shown in the shop until a photo is added
+    PRODUCTS=d.products.filter(function(p){ return p.images && p.images.length; }); CATS=d.categories; BEST=d.bestsellers||[]; VAR={}; PROD={};
     PRODUCTS.forEach(function(p){ PROD[p.id]=p; p.variations.forEach(function(v){ v.product_id=p.id; VAR[v.id]=v; }); });
     Object.keys(cart).forEach(function(k){ if(!VAR[k]) delete cart[k]; }); save();
   }

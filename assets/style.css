@@ -367,3 +367,79 @@ html[dir="rtl"] .badge-st{left:auto;right:12px}html[dir="rtl"] .badge-st.feat{ri
 @keyframes rankGlow{0%,100%{box-shadow:0 0 10px rgba(255,214,90,.45)}50%{box-shadow:0 0 22px rgba(255,214,90,.9)}}
 @media (prefers-reduced-motion:reduce){.rank.r1{animation:none}}
 [dir="rtl"] .rank{left:auto;right:12px}
+
+/* ===== The wall: products live on the page (no card boxes), each with a neon-lit gold plaque ===== */
+.grid.wall-grid{grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:56px 40px;padding:10px 0 30px}
+.card.wall{display:grid;grid-template-columns:1.05fr 1fr;align-items:center;gap:26px;background:none;border:0;border-radius:0;overflow:visible;backdrop-filter:none;box-shadow:none;min-height:260px}
+.card.wall:hover{transform:none;box-shadow:none;border:0}
+.card.wall.noimg{grid-template-columns:1fr;max-width:340px;justify-self:center}
+.card.wall .w-obj{position:relative;aspect-ratio:auto;overflow:visible;background:none;display:flex;align-items:flex-end;justify-content:center;min-height:220px}
+.card.wall .w-obj::after{display:none}
+.card.wall .w-obj.none{display:none}
+.card.wall .w-obj img{width:auto;height:auto;max-width:100%;max-height:300px;object-fit:contain;filter:drop-shadow(0 18px 22px rgba(0,0,0,.55));transition:transform .6s cubic-bezier(.2,.9,.3,1.2)}
+.card.wall:hover .w-obj img{transform:none}
+/* hanging items sway a little on their pin; ledge items settle */
+.card.wall .w-obj.pin{align-items:flex-start}
+.card.wall .w-obj.pin img{max-height:330px;transform-origin:50% 4%}
+.card.wall:hover .w-obj.pin img{animation:sway 1.6s ease-in-out}
+@keyframes sway{0%{transform:rotate(0)}25%{transform:rotate(3deg)}55%{transform:rotate(-2deg)}80%{transform:rotate(1deg)}100%{transform:rotate(0)}}
+.card.wall .w-obj.shelf.wide img{max-height:200px}
+.card.wall .w-obj.photo img{max-height:260px;border-radius:12px;border:6px solid #f4efe6;box-shadow:0 16px 30px rgba(0,0,0,.55);transform:rotate(-2deg)}
+.card.wall.sold .w-obj img{filter:grayscale(.7) brightness(.7) drop-shadow(0 18px 22px rgba(0,0,0,.55))}
+.card.wall .w-obj .badge-st{top:0;right:auto;left:0}
+.card.wall .w-obj .shine{display:none}
+
+/* plaque: brass frame, dark panel, neon tube around it */
+.plaque{position:relative;padding:7px;border-radius:6px;
+  background:linear-gradient(135deg,#f8e2a8 0%,#b8873f 22%,#fff0c4 45%,#9b6d2c 70%,#e9c983 100%);
+  box-shadow:0 10px 26px rgba(0,0,0,.55),inset 0 1px 1px rgba(255,255,255,.6)}
+.plaque::before{content:"";position:absolute;inset:-12px;border-radius:16px;border:2.5px solid #f6f0ff;pointer-events:none;
+  box-shadow:0 0 4px #fff,0 0 10px #eadfff,0 0 22px rgba(205,180,255,.9),0 0 46px rgba(185,150,255,.55),inset 0 0 6px rgba(240,230,255,.8),inset 0 0 18px rgba(190,160,255,.35);
+  animation:neonHum 6s ease-in-out infinite}
+@keyframes neonHum{0%,100%{opacity:1}47%{opacity:1}48%{opacity:.82}49%{opacity:1}50%{opacity:.9}51%{opacity:1}}
+.pl-in{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:20px 16px 18px;border-radius:3px;
+  background:radial-gradient(ellipse at 50% 0%,#2c2638 0%,#16131d 55%,#0e0c13 100%);
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.8),inset 0 0 0 1px rgba(0,0,0,.6)}
+.pl-title{font-family:Cinzel,serif;font-weight:700;font-size:12px;letter-spacing:.22em;text-transform:uppercase;
+  background:linear-gradient(180deg,#fff3cf,#c9964b);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 1px 0 rgba(0,0,0,.8))}
+.card.wall .c-name{font-family:Cinzel,serif;font-weight:700;font-size:19px;line-height:1.2;color:#fbf8ff;
+  text-shadow:0 1px 0 #8f8a99,0 2px 0 #4a4652,0 3px 4px rgba(0,0,0,.8)}
+.pl-rule{width:46px;height:2px;background:linear-gradient(90deg,transparent,#d9ad62,transparent)}
+.card.wall .c-price{font-family:Cinzel,serif;font-weight:900;font-size:34px;line-height:1;
+  background:linear-gradient(180deg,#fff6d8 0%,#e8c27a 40%,#a8762f 75%,#f0d394 100%);-webkit-background-clip:text;background-clip:text;color:transparent;
+  text-shadow:none;filter:drop-shadow(0 2px 0 rgba(0,0,0,.85)) drop-shadow(0 0 10px rgba(255,214,140,.25))}
+.card.wall .c-price s{-webkit-text-fill-color:#9a94a8;color:#9a94a8;font-size:.5em}
+.card.wall .btn{margin-top:6px;width:100%;max-width:190px}
+
+@media (max-width:900px){
+  .grid.wall-grid{grid-template-columns:1fr;gap:54px}
+  .card.wall{max-width:560px;margin:0 auto;width:100%}
+}
+@media (max-width:480px){
+  .card.wall{grid-template-columns:1fr 1fr;gap:20px;min-height:0}
+  .card.wall .w-obj{min-height:170px}
+  .card.wall .w-obj img{max-height:220px}
+  .card.wall .w-obj.pin img{max-height:240px}
+  .card.wall .c-name{font-size:15px}
+  .card.wall .c-price{font-size:26px}
+  .pl-in{padding:14px 10px 12px}
+  .plaque::before{inset:-9px}
+}
+@media (prefers-reduced-motion:reduce){.plaque::before{animation:none}.card.wall:hover .w-obj.pin img{animation:none}}
+
+/* neon light on the products: rim light from the plaque's tube + drifting light from the floating AGELESS neon */
+.card.wall .w-pic{position:relative;display:inline-block;line-height:0;max-width:100%}
+.card.wall .w-obj.pin .w-pic{transform-origin:50% 4%}
+.card.wall:hover .w-obj.pin .w-pic{animation:sway 1.6s ease-in-out}
+.card.wall:hover .w-obj.pin img{animation:none}
+.w-lit{position:absolute;inset:0;pointer-events:none;-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;mix-blend-mode:screen}
+.w-lit.rim{background:linear-gradient(270deg,rgba(238,228,255,.62) 0%,rgba(206,184,255,.34) 14%,rgba(185,160,255,.12) 30%,transparent 46%);
+  animation:neonHum 6s ease-in-out infinite}
+.w-lit.amb{background:radial-gradient(circle at 30% 20%,rgba(245,238,255,.32),transparent 38%),radial-gradient(circle at 75% 80%,rgba(200,180,255,.22),transparent 40%);
+  background-size:220% 220%;animation:ambDrift 14s ease-in-out infinite alternate;opacity:.85}
+@keyframes ambDrift{0%{background-position:0% 0%}50%{background-position:100% 40%}100%{background-position:30% 100%}}
+.card.wall.sold .w-lit{opacity:.35}
+/* the plaque glass also catches the tube */
+.pl-in::after{content:"";position:absolute;inset:0;border-radius:3px;pointer-events:none;
+  background:linear-gradient(160deg,rgba(255,255,255,.10) 0%,transparent 28%),linear-gradient(0deg,rgba(205,185,255,.10),transparent 35%)}
+@media (prefers-reduced-motion:reduce){.w-lit{animation:none!important}}
