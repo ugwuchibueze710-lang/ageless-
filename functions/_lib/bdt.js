@@ -4,7 +4,7 @@
 import { sha256Hex, nowIso, token, fail } from './util.js';
 
 export const PROTOCOL = 1;
-export const CAPABILITIES = ['summary', 'info', 'issues', 'commands', 'metrics', 'messages', 'power', 'control'];
+export const CAPABILITIES = ['summary', 'info', 'issues', 'commands', 'metrics', 'messages', 'power', 'control', 'devpass'];
 export const KEY_PREFIX = 'bdtc1_';
 
 export function version(env) {

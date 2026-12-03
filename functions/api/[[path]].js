@@ -1383,6 +1383,34 @@ on('GET', '/admin/log', async ({ env, request }) => {
   return json({ log: (await env.DB.prepare('SELECT * FROM app_log ORDER BY id DESC LIMIT 200').all()).results });
 });
 
+// ======================= BDT developer pass =======================
+// BDT Admin (Back ends) opens this admin inside blackdaddytech.com, signed in as the developer account.
+// BDT asks for a pass over its connection key; the pass is a signed expiry, good for 2 minutes.
+async function devPassSig(env, exp) {
+  if (!env.TOKEN_KEY || String(env.TOKEN_KEY).length < 16) fail(503, 'TOKEN_KEY is not set, so developer passes are off.');
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode('bdt-devpass:' + env.TOKEN_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const s = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('devpass:' + exp)));
+  return btoa(String.fromCharCode(...s)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+export async function devPassUrl(env, origin) {
+  const exp = Date.now() + 120e3;
+  return { url: `${origin}/api/it/devpass?t=${exp}.${await devPassSig(env, exp)}`, expiresAt: new Date(exp).toISOString() };
+}
+on('GET', '/it/bdt/devpass', async ({ env, request, url }) => {
+  await bdt.requireBdt(env, request);
+  return json(await devPassUrl(env, url.origin));
+});
+on('GET', '/it/devpass', async ({ env, request, url }) => {
+  const plain = (msg, status) => new Response(msg, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  const [exp, sig] = String(url.searchParams.get('t') || '').split('.');
+  if (!(Number(exp) > Date.now()) || !sig || !timingSafeEqual(sig, await devPassSig(env, exp))) return plain('This sign-in link has expired. Open it again from BDT Admin.', 403);
+  const dev = await env.DB.prepare("SELECT id FROM staff WHERE kind = 'developer' AND active = 1 ORDER BY id LIMIT 1").first();
+  if (!dev) return plain('This site has no developer account yet. Set it up once in the site admin, then try again.', 404);
+  // SameSite=None + Partitioned so the session works inside BDT's frame (and only there).
+  const cookie = (await createSession(env, dev.id, request)).replace('SameSite=Strict', 'SameSite=None; Partitioned');
+  return new Response(null, { status: 303, headers: { Location: '/admin/', 'Set-Cookie': cookie, 'Cache-Control': 'no-store' } });
+});
+
 // ======================= BDT Site Protocol v1 (/api/it/bdt/*) =======================
 // Black Daddy Tech's admin connects with one key made on the developer's IT page.
 // Technical data + store controls only. Never customer names, emails, phones or addresses.
