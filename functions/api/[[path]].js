@@ -896,9 +896,8 @@ on('GET', '/admin/orders/:id', async ({ env, request, params }) => {
   o.delivery_days = Number((await getSettings(env)).delivery_days) || 4;
   return json({ order: o });
 });
-on('POST', '/admin/orders/:id/status', async ({ env, request, params }) => {
-  const me = await requireStaff(env, request, 'orders'); const b = await readJson(request);
-  const o = await loadOrder(env, 'id', int(params.id, 1)); if (!o) fail(404, 'Order not found');
+// Move an order to its next status. The admin and BDT share these rules, the order log line and the customer emails.
+async function changeOrderStatus(env, request, o, b, actor) {
   const to = str(b.status, 30);
   if (to === 'canceled') fail(400, 'Use Cancel & refund to cancel a paid order.');
   assertTransition(o.status, to);
@@ -909,10 +908,16 @@ on('POST', '/admin/orders/:id/status', async ({ env, request, params }) => {
   const carrier = str(b.carrier, 40) || null, tracking = str(b.tracking, 60) || null;
   const eta = to === 'shipped' ? etaDate(b.eta_date) : null, etaNote = to === 'shipped' ? (str(b.eta_note, 200) || null) : null;
   await env.DB.prepare('UPDATE orders SET status = ?, tracking_carrier = COALESCE(?, tracking_carrier), tracking_number = COALESCE(?, tracking_number), eta_date = COALESCE(?, eta_date), eta_note = COALESCE(?, eta_note), updated_at = ? WHERE id = ?').bind(to, carrier, tracking, eta, etaNote, nowIso(), o.id).run();
-  await event(env, o.id, me.email, 'status', `${o.status} → ${to}${eta ? ' · arriving ' + eta : ''}${tracking ? ' (' + (carrier || '') + ' ' + tracking + ')' : ''}`);
+  await event(env, o.id, actor, 'status', `${o.status} → ${to}${eta ? ' · arriving ' + eta : ''}${tracking ? ' (' + (carrier || '') + ' ' + tracking + ')' : ''}`);
   const fresh = await loadOrder(env, 'id', o.id), site = siteUrl(request, env);
   if (to === 'ready_for_pickup') await notify(env, 'ready_for_pickup', fresh, fresh.items, { link: await customerLink(env, site, o.code) });
   if (to === 'shipped') await notify(env, 'shipped', fresh, fresh.items, { link: await customerLink(env, site, o.code) });
+  return to;
+}
+on('POST', '/admin/orders/:id/status', async ({ env, request, params }) => {
+  const me = await requireStaff(env, request, 'orders'); const b = await readJson(request);
+  const o = await loadOrder(env, 'id', int(params.id, 1)); if (!o) fail(404, 'Order not found');
+  await changeOrderStatus(env, request, o, b, me.email);
   return json({ ok: true });
 });
 // Change the promised delivery day (or tracking) after an order has shipped; emails the customer.
@@ -1102,14 +1107,20 @@ async function uniqueSlug(env, name, exceptId) {
   while (await env.DB.prepare('SELECT id FROM products WHERE slug = ? AND id != ?').bind(s, exceptId || 0).first()) s = `${base}-${++n}`;
   return s;
 }
-on('POST', '/admin/products', async ({ env, request }) => {
-  const me = await requireStaff(env, request, 'products'); const d = readProduct(await readJson(request)); const now = nowIso();
+// Create a product from readProduct() data, then push it to Square (admin and BDT both use this).
+async function createProduct(env, d, by) {
+  const now = nowIso(), slug = await uniqueSlug(env, d.name);
   const p = await env.DB.prepare(`INSERT INTO products (slug, name, description, category_id, featured, status, sort, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-    .bind(await uniqueSlug(env, d.name), d.name, d.description, d.category_id, d.featured, d.status, d.sort, now, now).first();
+    .bind(slug, d.name, d.description, d.category_id, d.featured, d.status, d.sort, now, now).first();
   await env.DB.batch(d.variations.map((v) => env.DB.prepare('INSERT INTO variations (product_id, name, sku, price_cents, stock, sort) VALUES (?, ?, ?, ?, ?, ?)').bind(p.id, v.name, v.sku, v.price_cents, v.stock, v.sort)));
-  await log(env, 'info', 'Product created', { id: p.id, by: me.email });
+  await log(env, 'info', 'Product created', { id: p.id, by });
   const sync = await syncProduct(env, p.id);
-  return json({ id: p.id, sync });
+  return { id: p.id, slug, sync };
+}
+on('POST', '/admin/products', async ({ env, request }) => {
+  const me = await requireStaff(env, request, 'products'); const d = readProduct(await readJson(request));
+  const r = await createProduct(env, d, me.email);
+  return json({ id: r.id, sync: r.sync });
 });
 on('PUT', '/admin/products/:id', async ({ env, request, params }) => {
   const me = await requireStaff(env, request, 'products'); const id = int(params.id, 1); const b = await readJson(request); const d = readProduct(b);
@@ -1206,11 +1217,16 @@ on('GET', '/admin/categories', async ({ env, request }) => {
   await requireStaff(env, request, 'products');
   return json({ categories: (await env.DB.prepare(`SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.status != 'deleted') AS products FROM categories c ORDER BY sort, name`).all()).results });
 });
-on('POST', '/admin/categories', async ({ env, request }) => {
-  await requireStaff(env, request, 'products'); const b = await readJson(request); const name = str(b.name, 60); if (name.length < 2) fail(400, 'Enter a category name.');
+async function addCategory(env, rawName) {
+  const name = str(rawName, 60); if (name.length < 2) fail(400, 'Enter a category name.');
   let slug = slugify(name), n = 1; while (await env.DB.prepare('SELECT id FROM categories WHERE slug = ?').bind(slug).first()) slug = slugify(name) + '-' + (++n);
   const m = await env.DB.prepare('SELECT COALESCE(MAX(sort), 0) AS m FROM categories').first();
   await env.DB.prepare('INSERT INTO categories (name, slug, sort) VALUES (?, ?, ?)').bind(name, slug, m.m + 1).run();
+  return { name, slug };
+}
+on('POST', '/admin/categories', async ({ env, request }) => {
+  await requireStaff(env, request, 'products'); const b = await readJson(request);
+  await addCategory(env, b.name);
   return json({ ok: true });
 });
 on('PUT', '/admin/categories/:id', async ({ env, request, params }) => {
@@ -1240,8 +1256,8 @@ on('GET', '/admin/settings', async ({ env, request }) => {
       locations: s.sq_locations ? JSON.parse(s.sq_locations) : [], connectedAt: s.sq_connected_at || null, webhookSecretSet: !!env.SQUARE_WEBHOOK_SIGNATURE_KEY, webhookUrl: `${siteUrl(request, env)}/api/square/webhook` },
     email: { configured: !!(env.RESEND_API_KEY && env.EMAIL_FROM), from: env.EMAIL_FROM || null } });
 });
-on('PUT', '/admin/settings', async ({ env, request }) => {
-  await requireStaff(env, request, 'settings'); const b = await readJson(request);
+// Validate and save editable store settings (admin Settings page and BDT commands use the same checks).
+async function saveEditable(env, b) {
   for (const k of EDITABLE) {
     if (!(k in b)) continue; let v = b[k];
     if (k.endsWith('_enabled')) v = v ? '1' : '0';
@@ -1264,6 +1280,11 @@ on('PUT', '/admin/settings', async ({ env, request }) => {
   }
   const S = await getSettings(env);
   if (S.sale_enabled === '1' && !(Number(S.sale_percent) >= 1)) { await setSetting(env, 'sale_enabled', '0'); fail(400, 'Enter the sale percent (1–90) before turning the sale on.'); }
+  return S;
+}
+on('PUT', '/admin/settings', async ({ env, request }) => {
+  await requireStaff(env, request, 'settings'); const b = await readJson(request);
+  const S = await saveEditable(env, b);
   return json({ ok: true, sale: saleInfo(S) });
 });
 on('POST', '/admin/square/location', async ({ env, request }) => {
@@ -1424,7 +1445,35 @@ const BDT_COMMANDS = {
   'product-reset': 'Not available: changes made here are real store changes and stay',
   settings: 'Contact & social links: { email, phone, facebook, instagram, tiktok }',
   'clear-issue': 'Mark an issue fixed: { id }',
+  orders: 'Recent orders without customer details: { status? (open, paid, processing, ready_for_pickup, shipped, completed, canceled, refunded or all), limit? (1-50) }',
+  order: 'One order without customer details: { code } or { id }',
+  'order-status': 'Move an order along: { code or id, status (processing, ready_for_pickup, shipped, completed), carrier?, tracking?, eta_date? } — same rules and customer emails as the admin; no cancel, refund or paid-in-store',
+  hours: 'Store hours shown on the website: { hours: [["Monday – Thursday", "10 AM – 8 PM"], ...] }',
+  marquee: 'Scrolling words under the header: { items: ["Plush", ...] }',
+  sale: 'Store-wide or category sale: { on, percent (1-90), label?, ends? (YYYY-MM-DD), category? (name; empty for everything) }',
+  'product-add': 'Add a product: { name, category? (name), price (dollars), stock? (whole number), hidden?, description? }',
+  categories: 'List categories with product counts',
+  'category-add': 'Add a category: { name }',
+  'category-rename': 'Rename a category: { from (current name), to (new name) }',
+  activity: 'Recent admin activity and app log lines, without customer details: { limit? (1-100) }',
 };
+const BDT_ORDER_STATUSES = ['processing', 'ready_for_pickup', 'shipped', 'completed'];
+// Order data for BDT: no customer names, emails, phones or addresses.
+function bdtOrderShape(o, items) {
+  return { id: o.id, code: o.code, status: o.status, fulfillment: o.fulfillment, paymentMethod: o.payment_method, totalCents: o.total_cents, refundedCents: o.refunded_cents || 0,
+    createdAt: o.created_at, paidAt: o.paid_at || null, updatedAt: o.updated_at || null, etaDate: o.eta_date || null,
+    items: (items || []).map((i) => ({ name: i.name, variation: i.variation_name || null, qty: i.qty, unitCents: i.unit_cents, status: i.status })) };
+}
+async function bdtFindOrder(env, a) {
+  if (a.code) return loadOrder(env, 'code', str(a.code, 40));
+  const id = int(a.id, 1); return id ? loadOrder(env, 'id', id) : null;
+}
+async function bdtCategoryId(env, name) {
+  const n = str(name, 60); if (!n) return null;
+  const c = await env.DB.prepare('SELECT id FROM categories WHERE lower(name) = lower(?)').bind(n).first();
+  if (!c) fail(404, `No category named "${n}". Add it with category-add first.`);
+  return c.id;
+}
 
 async function bdtSummary(env) {
   const s = await getSettings(env);
@@ -1580,6 +1629,78 @@ on('POST', '/it/bdt/commands', async ({ env, request, waitUntil }) => {
     case 'clear-issue': {
       await env.DB.prepare('UPDATE site_issues SET cleared_at = ? WHERE id = ?').bind(nowIso(), str(a.id, 60)).run();
       return done({ cleared: a.id });
+    }
+    case 'orders': {
+      const st = str(a.status, 30) || 'open', limit = int(a.limit, 1, 50) || 20, w = ["status != 'expired'"], v = [];
+      if (st === 'open') w.push("status IN ('paid','processing','awaiting_approval','ready_for_pickup')");
+      else if (st !== 'all') { w.push('status = ?'); v.push(st); }
+      const rows = (await env.DB.prepare(`SELECT id, code, status, fulfillment, payment_method, total_cents, refunded_cents, created_at, paid_at, updated_at, eta_date FROM orders WHERE ${w.join(' AND ')} ORDER BY id DESC LIMIT ?`).bind(...v, limit).all()).results;
+      const by = {};
+      if (rows.length) {
+        const its = (await env.DB.prepare(`SELECT order_id, name, variation_name, qty, unit_cents, status FROM order_items WHERE order_id IN (${rows.map(() => '?').join(',')}) ORDER BY id`).bind(...rows.map((o) => o.id)).all()).results;
+        its.forEach((i) => { (by[i.order_id] = by[i.order_id] || []).push(i); });
+      }
+      return json({ ok: true, result: { orders: rows.map((o) => bdtOrderShape(o, by[o.id])) } });
+    }
+    case 'order': {
+      const o = await bdtFindOrder(env, a); if (!o) return json({ ok: false, error: 'No order with that code or id.' }, 404);
+      const events = (await env.DB.prepare('SELECT action, detail, at FROM order_events WHERE order_id = ? ORDER BY id DESC LIMIT 50').bind(o.id).all()).results
+        .map((e) => ({ action: e.action, detail: bdt.scrub(e.detail, 300), at: e.at }));
+      return json({ ok: true, result: { order: { ...bdtOrderShape(o, o.items), events } } });
+    }
+    case 'order-status': {
+      const o = await bdtFindOrder(env, a); if (!o) return json({ ok: false, error: 'No order with that code or id.' }, 404);
+      if (!BDT_ORDER_STATUSES.includes(str(a.status, 30))) return json({ ok: false, error: `Status must be one of: ${BDT_ORDER_STATUSES.join(', ')}. Cancels, refunds and counter payments stay in the store admin.` }, 400);
+      const to = await changeOrderStatus(env, request, o, a, 'BDT');
+      return done({ code: o.code, from: o.status, to });
+    }
+    case 'hours': {
+      if (!Array.isArray(a.hours) || !a.hours.length) return json({ ok: false, error: 'Send hours as [["Days", "Time"], ...].' }, 400);
+      const S = await saveEditable(env, { store_hours: a.hours });
+      return done({ hours: safeJson(S.store_hours, []) });
+    }
+    case 'marquee': {
+      if (!Array.isArray(a.items) || !a.items.length) return json({ ok: false, error: 'Send items as a list of short words.' }, 400);
+      const S = await saveEditable(env, { marquee_items: a.items });
+      return done({ marquee: safeJson(S.marquee_items, []) });
+    }
+    case 'sale': {
+      const b = { sale_enabled: !!a.on };
+      if ('percent' in a) b.sale_percent = a.percent;
+      if ('label' in a) b.sale_label = a.label ?? '';
+      if ('ends' in a) b.sale_ends = a.ends ?? '';
+      if ('category' in a) b.sale_category_id = a.category ? await bdtCategoryId(env, a.category) : '';
+      const S = await saveEditable(env, b);
+      return done({ sale: saleInfo(S) });
+    }
+    case 'product-add': {
+      const d = readProduct({ name: a.name, description: a.description, category_id: a.category ? await bdtCategoryId(env, a.category) : null,
+        status: a.hidden ? 'hidden' : 'active', variations: [{ name: 'Regular', price: a.price, stock: a.stock }] });
+      const r = await createProduct(env, d, 'BDT');
+      return done({ slug: r.slug, id: r.id, square: r.sync });
+    }
+    case 'categories': {
+      const rows = (await env.DB.prepare(`SELECT c.id, c.name, c.slug, c.visible, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.status != 'deleted') AS products FROM categories c ORDER BY sort, name`).all()).results;
+      return json({ ok: true, result: { categories: rows } });
+    }
+    case 'category-add': {
+      const c = await addCategory(env, a.name);
+      return done(c);
+    }
+    case 'category-rename': {
+      const id = await bdtCategoryId(env, a.from), name = str(a.to, 60);
+      if (!id) return json({ ok: false, error: 'Say which category to rename (from).' }, 400);
+      if (name.length < 2) return json({ ok: false, error: 'Enter the new category name (to).' }, 400);
+      await env.DB.prepare('UPDATE categories SET name = ? WHERE id = ?').bind(name, id).run();
+      return done({ from: a.from, to: name });
+    }
+    case 'activity': {
+      const limit = int(a.limit, 1, 100) || 50;
+      const acts = (await env.DB.prepare('SELECT a.action, a.path, a.at, s.name FROM staff_activity a LEFT JOIN staff s ON s.id = a.staff_id ORDER BY a.id DESC LIMIT ?').bind(limit).all()).results
+        .map((r) => ({ who: r.name || 'staff', action: bdt.scrub(r.action, 200), path: r.path, at: r.at }));
+      const logs = (await env.DB.prepare('SELECT * FROM app_log ORDER BY id DESC LIMIT ?').bind(limit).all()).results
+        .map((r) => ({ level: r.level, message: bdt.scrub(r.msg ?? r.message, 300), at: r.at ?? r.created_at }));
+      return json({ ok: true, result: { activity: acts, log: logs } });
     }
     default: return json({ ok: false, error: `Unknown command "${cmd}".` }, 400);
   }
