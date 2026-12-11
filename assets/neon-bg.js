@@ -9,6 +9,8 @@
   var bctx=bg.getContext('2d'), fctx=fg.getContext('2d');
   var W=0,H=0, parts=[], fparts=[], sprites=null;
   var COLORS=[['#ffffff','#ffffff'],['#ffffff','#ffffff'],['#e9e1ff','#ffffff'],['#c4adff','#ffffff'],['#ffffff','#fbf8ff']];
+  // Background logo brightness (1 = original). Lowered so the logos don't pull attention from the products.
+  var BG_DIM=.62;
 
   function mk(w,h){var c=document.createElement('canvas');c.width=w;c.height=h;return c;}
   function build(letters){
@@ -33,9 +35,9 @@
   function make(layer){
     var p={x:Math.random(),y:Math.random(),rot:rnd(-.3,.3),sway:rnd(0,6.28),swaySp:rnd(.2,.6),drift:rnd(.004,.014),
       hum:rnd(0,6.28),buzz:0,nextBuzz:rnd(1,14),c:(Math.random()*COLORS.length)|0};
-    if(layer==='far'){p.size=rnd(10,18);p.a=rnd(.3,.55);p.par=.12;}
-    else if(layer==='mid'){p.size=rnd(20,34);p.a=rnd(.45,.7);p.par=.3;}
-    else if(layer==='near'){p.size=rnd(40,64);p.a=rnd(.5,.8);p.par=.55;}
+    if(layer==='far'){p.size=rnd(10,18);p.a=rnd(.3,.55)*BG_DIM;p.par=.12;}
+    else if(layer==='mid'){p.size=rnd(20,34);p.a=rnd(.45,.7)*BG_DIM;p.par=.3;}
+    else if(layer==='near'){p.size=rnd(40,64);p.a=rnd(.5,.8)*BG_DIM;p.par=.55;}
     else {p.size=rnd(90,150);p.a=rnd(.07,.14);p.par=1.25;}
     return p;
   }
