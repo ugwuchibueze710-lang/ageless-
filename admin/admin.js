@@ -89,7 +89,7 @@
     $$('[data-nav]').forEach(function (a) { a.classList.toggle('on', a.dataset.nav === name); });
     $$('[data-perm]').forEach(function (a) { a.hidden = !can(a.dataset.perm); });
   }
-  function shell(on) { $('#top').hidden = !on; $('#tabbar').hidden = !on; $('#aiFab').hidden = !(on && can('ai')); if (!on) { $('#aiPanel').hidden = true; $('#billBar').hidden = true; $('#billBar').innerHTML = ''; BILL = { at: 0, p: null }; } }
+  function shell(on) { $('#top').hidden = !on; $('#tabbar').hidden = !on; $('#aiFab').hidden = !on; if (!on) { $('#aiPanel').hidden = true; $('#billBar').hidden = true; $('#billBar').innerHTML = ''; BILL = { at: 0, p: null }; } }
 
   // ---------------- AI assistant ----------------
   var AI = { msgs: [], status: null };
@@ -114,9 +114,10 @@
   }
   function aiOpen(v) {
     $('#aiPanel').hidden = !v;
-    if (!v) return;
-    aiRender(); $('#aiQ').focus();
-    if (!AI.status) api('/admin/ai/status').then(function (r) { AI.status = r; $('#aiSub').textContent = r.configured ? '' : 'not set up yet'; }).catch(function () {});
+    if (!v) { clearInterval(HP.poll); HP.poll = null; if (HP.rec) hpStopRec(true); return; }
+    $('#aiTabs').hidden = !can('ai');
+    var t = HP.tab; if (!t) { try { t = localStorage.getItem('ag-ai-tab'); } catch (e) {} }
+    aiTab(t === 'ai' && can('ai') ? 'ai' : 'help');
   }
   function aiAsk(q) {
     AI.msgs.push({ role: 'user', content: q }); aiSave(); aiRender();
@@ -149,6 +150,234 @@
       });
     });
   }
+  // ---------------- Message BDT (second tab of the assistant) ----------------
+  // Text, photos, voice notes, screenshots and videos go straight to Black Daddy Tech with the sender's name.
+  // Answers from Black Daddy Tech show up in the same tab.
+  var HP = { files: [], items: [], connected: true, busy: false, rec: null, tab: null, poll: null, pending: {}, peekAt: 0 };
+  var HP_LIMIT = { image: 10485760, audio: 20971520, video: 52428800 };
+  var HP_TOO_BIG = { image: 'Photos can be up to 10 MB.', audio: 'Voice notes can be up to 20 MB.', video: 'Videos can be up to 50 MB. Try a shorter clip.' };
+  var HP_ICON = { image: '🖼', audio: '🎤', video: '🎬' };
+  var HP_DESKTOP = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  var HP_MIC = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  function hpSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function hpClock(s) { return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function hpKind(type) { return /^image\//.test(type) ? 'image' : /^video\//.test(type) ? 'video' : /^audio\//.test(type) ? 'audio' : null; }
+  function aiTab(t) {
+    if (t === 'ai' && !can('ai')) t = 'help';
+    HP.tab = t; try { localStorage.setItem('ag-ai-tab', t); } catch (e) {}
+    $$('[data-aitab]').forEach(function (b) { var on = b.dataset.aitab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    $('#aiPaneAi').hidden = t !== 'ai'; $('#aiPaneHelp').hidden = t !== 'help'; $('#aiClear').hidden = t !== 'ai';
+    $('#aiTitle').textContent = t === 'ai' ? '✦ Personal assistant' : 'Message Black Daddy Tech';
+    $('#aiSub').textContent = '';
+    clearInterval(HP.poll); HP.poll = null;
+    if (t === 'ai') {
+      aiRender(); $('#aiQ').focus();
+      if (!AI.status) api('/admin/ai/status').then(function (r) { AI.status = r; }).catch(function () {});
+      if (AI.status && !AI.status.configured) $('#aiSub').textContent = 'not set up yet';
+    } else {
+      hpRender(); hpLoad(); HP.poll = setInterval(function () { if (!$('#aiPanel').hidden && !HP.busy) hpLoad(true); }, 20000);
+    }
+  }
+  function hpLoad(quiet) {
+    return api('/admin/help').then(function (r) { HP.items = r.items || []; HP.connected = r.connected !== false; hpBadge(0); hpRender(); })
+      .catch(function (e) { if (!quiet) toast(e.message, true); });
+  }
+  // A small dot on the Assistant button when Black Daddy Tech answered (checked at most once a minute).
+  function hpPeek() {
+    if (!me || Date.now() - HP.peekAt < 60000) return;
+    HP.peekAt = Date.now();
+    api('/admin/help?peek=1').then(function (r) { hpBadge(r.unread || 0); }).catch(function () {});
+  }
+  function hpBadge(n) { var f = $('#aiFab'); if (f) f.classList.toggle('has-new', n > 0); }
+  function hpFileLine(f, url) {
+    var label = esc(f.name || f.ref) + (f.size ? ' · ' + hpSize(f.size) : '');
+    if (url && f.kind === 'image') return '<a class="hp-media" href="' + esc(url) + '" target="_blank" rel="noopener"><img src="' + esc(url) + '" alt="' + esc(f.name || 'Photo') + '" loading="lazy"></a>';
+    if (url && f.kind === 'audio') return '<audio class="hp-media" controls preload="none" src="' + esc(url) + '"></audio>';
+    if (url && f.kind === 'video') return '<video class="hp-media" controls preload="metadata" playsinline src="' + esc(url) + '"></video>';
+    var st = f.status === 'failed' ? ' <span class="risk">not sent</span>' : f.status === 'pending' ? ' <span class="muted">sending…</span>' : '';
+    return '<div class="hp-file"><span aria-hidden="true">' + HP_ICON[f.kind] + '</span> <span class="notr">' + label + '</span>' + st + '</div>';
+  }
+  function hpRender() {
+    var log = $('#hpLog'); if (!log) return;
+    var h = '<div class="ai-msg a hp-intro"><span>Send Black Daddy Tech a message: type it, record a voice note, or add photos, a screenshot or a video.</span> <span>It reaches them right away with your name, and their answer shows up here.</span></div>';
+    if (!HP.connected) h += '<p class="alert small">Black Daddy Tech isn\'t connected to this admin yet, so messages can\'t be sent right now.</p>';
+    HP.items.forEach(function (m) {
+      var files = (m.files || []).map(function (f) { return hpFileLine(f, m.kind === 'in' ? f.url : (HP.pending[m.id] && HP.pending[m.id].urls[f.ref]) || null); }).join('');
+      if (m.kind === 'in') {
+        h += '<div class="ai-msg a hp-m"><div class="hp-by">Black Daddy Tech</div>' + (m.body ? '<div class="notr hp-body">' + esc(m.body) + '</div>' : '') + files + '<div class="hp-meta notr">' + esc(when(m.at)) + '</div></div>';
+        return;
+      }
+      var st = { sending: 'Sending…', uploading: 'Sending files…', sent: 'Sent', partial: 'Some files didn\'t send', failed: 'Not sent' }[m.status] || '';
+      var retry = (m.status === 'partial' || m.status === 'uploading') && HP.pending[m.id] && !HP.busy ? ' <button type="button" class="link" data-hpretry="' + m.id + '">Try again</button>' : '';
+      h += '<div class="ai-msg u hp-m">' + (!m.mine && m.by ? '<div class="hp-by notr">' + esc(m.by) + '</div>' : '') + (m.body ? '<div class="notr hp-body">' + esc(m.body) + '</div>' : '') + files +
+        '<div class="hp-meta"><span class="notr">' + esc(when(m.at)) + '</span> · <span class="' + (m.status === 'sent' ? '' : 'risk') + '">' + st + '</span>' + retry + '</div></div>';
+    });
+    log.innerHTML = h; log.scrollTop = log.scrollHeight;
+  }
+  function hpChips() {
+    $('#hpChips').innerHTML = HP.files.map(function (f, i) {
+      var pic = f.kind === 'image' ? '<img src="' + f.url + '" alt="">' : f.kind === 'video' ? '<video src="' + f.url + '" muted playsinline preload="metadata"></video>' : '<span class="hp-chip-ico" aria-hidden="true">🎤</span>';
+      return '<div class="hp-chip">' + pic + '<span class="hp-chip-t"><b>' + { image: 'Photo', audio: 'Voice note', video: 'Video' }[f.kind] + '</b><span class="notr">' + (f.label ? esc(f.label) + ' · ' : '') + hpSize(f.blob.size) + '</span></span>' +
+        (f.kind === 'audio' ? '<audio controls src="' + f.url + '"></audio>' : '') + '<button type="button" class="hp-chip-x" data-hprm="' + i + '" aria-label="Remove">×</button></div>';
+    }).join('');
+  }
+  function hpAdd(blob, kind, name, label) {
+    if (HP.files.length >= 10) { toast('You can attach up to 10 files to one message.', true); return; }
+    if (!blob || !blob.size) { toast('That file is empty.', true); return; }
+    if (blob.size > HP_LIMIT[kind]) { toast(HP_TOO_BIG[kind], true); return; }
+    HP.files.push({ ref: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind: kind, blob: blob, name: name || kind, url: URL.createObjectURL(blob), label: label || '' });
+    hpChips();
+  }
+  // Big phone photos are made smaller (2000 px, JPEG) so they send fast; other files are sent as they are.
+  function hpShrink(file) {
+    return new Promise(function (done) {
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 600 * 1024) return done(file);
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, 2000 / Math.max(w, h)), c = document.createElement('canvas');
+        c.width = Math.round(w * s); c.height = Math.round(h * s);
+        var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { done(b && b.size < file.size ? b : file); }, 'image/jpeg', 0.86);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); done(file); };
+      img.src = url;
+    });
+  }
+  function hpPick(input) {
+    var list = Array.prototype.slice.call(input.files || []); input.value = '';
+    list.reduce(function (p, f) {
+      return p.then(function () {
+        var k = hpKind(f.type) || (/\.(heic|heif)$/i.test(f.name) ? 'image' : null);
+        if (!k) { toast('Only photos, voice notes and videos can be attached.', true); return; }
+        return (k === 'image' ? hpShrink(f) : Promise.resolve(f)).then(function (b) { hpAdd(b, k, b === f ? f.name : f.name.replace(/\.\w+$/, '') + '.jpg'); });
+      });
+    }, Promise.resolve());
+  }
+  function hpTools(off) { ['#hpPhoto', '#hpVoice', '#hpShot', '#hpVideo', '#hpScreenRec', '#hpSend'].forEach(function (s) { $(s).disabled = off; }); }
+  // Voice notes (microphone) and screen recordings (computer only), both with MediaRecorder.
+  function hpRecord(what) {
+    if (HP.rec || HP.busy) return;
+    var md = navigator.mediaDevices, audio = what === 'audio';
+    var start = audio ? md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }) : md.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+    start.then(function (stream) {
+      var types = audio ? ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'] : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+      var type = types.filter(function (t) { return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t); })[0] || '';
+      var opts = type ? { mimeType: type } : {};
+      if (audio) opts.audioBitsPerSecond = 64000; else opts.videoBitsPerSecond = 1500000;
+      var mr = new MediaRecorder(stream, opts), parts = [], t0 = Date.now(), max = audio ? 300 : 180;
+      var rec = HP.rec = { mr: mr, cancel: false, timer: 0 };
+      mr.ondataavailable = function (e) { if (e.data && e.data.size) parts.push(e.data); };
+      mr.onstop = function () {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        clearInterval(rec.timer); HP.rec = null; $('#hpRec').hidden = true; hpTools(false);
+        if (rec.cancel || !parts.length) return;
+        var mime = String(mr.mimeType || type || (audio ? 'audio/webm' : 'video/webm')).split(';')[0];
+        var ext = /mp4/.test(mime) ? (audio ? 'm4a' : 'mp4') : /ogg/.test(mime) ? 'ogg' : 'webm';
+        hpAdd(new Blob(parts, { type: mime }), audio ? 'audio' : 'video', (audio ? 'voice-note.' : 'screen-recording.') + ext, hpClock(Math.round((Date.now() - t0) / 1000)));
+      };
+      stream.getTracks().forEach(function (t) { t.onended = function () { if (mr.state === 'recording') mr.stop(); }; });
+      mr.start(1000);
+      $('#hpRecWhat').textContent = audio ? 'Recording voice note' : 'Recording your screen';
+      $('#hpRecT').textContent = '0:00'; $('#hpRec').hidden = false; hpTools(true);
+      rec.timer = setInterval(function () {
+        var s = Math.round((Date.now() - t0) / 1000); $('#hpRecT').textContent = hpClock(s) + ' / ' + hpClock(max);
+        if (s >= max && mr.state === 'recording') mr.stop();
+      }, 500);
+    }).catch(function (e) {
+      if (e && e.name === 'NotAllowedError') toast(audio ? 'The microphone is blocked for this site. Allow it in your browser settings, then try again.' : 'Screen recording was cancelled.', true);
+      else toast(audio ? 'This browser can\'t record voice notes. Record one on your phone and add it with Video or Photo instead.' : 'Screen recording isn\'t available in this browser.', true);
+    });
+  }
+  function hpStopRec(cancel) { if (!HP.rec) return; HP.rec.cancel = cancel; if (HP.rec.mr.state === 'recording') HP.rec.mr.stop(); }
+  // Screenshot (computer): the person picks this tab or window, the panel steps aside, one frame is taken.
+  function hpScreenshot() {
+    if (HP.rec || HP.busy) return;
+    var panel = $('#aiPanel');
+    navigator.mediaDevices.getDisplayMedia({ video: true, audio: false, preferCurrentTab: true }).then(function (stream) {
+      var v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream;
+      panel.hidden = true;
+      return v.play().then(function () { return new Promise(function (r) { setTimeout(r, 450); }); }).then(function () {
+        var c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        panel.hidden = false;
+        return new Promise(function (r) { c.toBlob(r, 'image/jpeg', 0.9); });
+      }).then(function (b) { hpAdd(b, 'image', 'screenshot.jpg', ''); }, function (e) { stream.getTracks().forEach(function (t) { t.stop(); }); panel.hidden = false; throw e; });
+    }).catch(function (e) { panel.hidden = false; if (!(e && e.name === 'NotAllowedError')) toast('The screenshot didn\'t work in this browser. Take one with your keyboard and add it with Photo.', true); });
+  }
+  function hpHash(blob) {
+    return blob.arrayBuffer().then(function (b) { return crypto.subtle.digest('SHA-256', b); })
+      .then(function (d) { return Array.prototype.map.call(new Uint8Array(d), function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); });
+  }
+  // One file at a time, with a progress line (videos can take a while on a phone).
+  function hpUpload(id, f, sha, n, total) {
+    return new Promise(function (ok, bad) {
+      var x = new XMLHttpRequest();
+      x.open('PUT', '/api/admin/help/' + id + '/files/' + encodeURIComponent(f.ref));
+      x.setRequestHeader('X-Ageless-Admin', '1'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-File-Sha256', sha);
+      x.upload.onprogress = function (e) { if (e.lengthComputable) $('#aiSub').textContent = 'Sending file ' + n + ' of ' + total + ' · ' + Math.round(e.loaded / e.total * 100) + '%'; };
+      x.onload = function () { var j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} if (x.status >= 200 && x.status < 300) ok(j); else bad(new Error(j.error || 'The file didn\'t send.')); };
+      x.onerror = function () { bad(new Error('The connection dropped while sending a file.')); };
+      x.send(f.blob);
+    });
+  }
+  function hpUploadAll(id) {
+    var p = HP.pending[id], todo = p.files.filter(function (f) { return !p.done[f.ref]; }), i = 0, failed = 0, lastErr = null;
+    function next() {
+      if (i >= todo.length) return Promise.resolve();
+      var f = todo[i]; i++;
+      return hpUpload(id, f, p.sha[f.ref], i, todo.length).then(function () { p.done[f.ref] = true; }, function (e) { failed++; lastErr = e; }).then(next);
+    }
+    return next().then(function () { $('#aiSub').textContent = ''; if (!failed) { delete HP.pending[id]; } return { failed: failed, error: lastErr }; });
+  }
+  function hpSend(e) {
+    e.preventDefault();
+    if (HP.busy || HP.rec) return;
+    var body = $('#hpQ').value.trim(), files = HP.files.slice();
+    if (!body && !files.length) { toast('Write a message or add a photo, voice note or video first.', true); return; }
+    HP.busy = true; busy($('#hpSend'), true); hpTools(true);
+    var sha = {};
+    Promise.all(files.map(function (f) { return hpHash(f.blob).then(function (h) { sha[f.ref] = h; }); })).then(function () {
+      return api('/admin/help', { method: 'POST', body: { body: body, page: location.hash, files: files.map(function (f) { return { ref: f.ref, kind: f.kind, name: f.name, size: f.blob.size }; }) } });
+    }).then(function (r) {
+      var urls = {}; files.forEach(function (f) { urls[f.ref] = f.url; });
+      HP.pending[r.id] = { files: files, sha: sha, done: {}, urls: urls };
+      $('#hpQ').value = ''; HP.files = []; hpChips();
+      return hpLoad(true).then(function () { return files.length ? hpUploadAll(r.id) : { failed: 0 }; });
+    }).then(function (res) {
+      if (res.failed) toast((res.error ? res.error.message + ' ' : '') + 'Tap Try again under your message.', true); else toast('Sent to Black Daddy Tech');
+    }).catch(function (e) { toast(e.message, true); })
+      .then(function () { HP.busy = false; busy($('#hpSend'), false); hpTools(false); hpLoad(true); });
+  }
+  function hpInit() {
+    $$('[data-aitab]').forEach(function (b) { b.onclick = function () { aiTab(b.dataset.aitab); }; });
+    $('#hpForm').onsubmit = hpSend;
+    $('#hpQ').onkeydown = function (e) { if (e.key === 'Enter' && !e.shiftKey && HP_DESKTOP) { e.preventDefault(); $('#hpForm').requestSubmit(); } };
+    $('#hpPhoto').onclick = function () { $('#hpPhotoIn').click(); };
+    $('#hpVideo').onclick = function () { $('#hpVideoIn').click(); };
+    $('#hpPhotoIn').onchange = function () { hpPick(this); };
+    $('#hpVideoIn').onchange = function () { hpPick(this); };
+    $('#hpVoice').onclick = function () { hpRecord('audio'); };
+    $('#hpScreenRec').onclick = function () { hpRecord('screen'); };
+    $('#hpShot').onclick = hpScreenshot;
+    $('#hpRecStop').onclick = function () { hpStopRec(false); };
+    $('#hpRecCancel').onclick = function () { hpStopRec(true); };
+    $('#hpVoice').hidden = !HP_MIC;
+    $('#hpShot').hidden = $('#hpScreenRec').hidden = !(HP_DESKTOP && window.MediaRecorder);
+    if (!HP_DESKTOP) $('#hpShot').hidden = true;
+    $('#hpHint').hidden = HP_DESKTOP;
+    $('#hpChips').addEventListener('click', function (e) {
+      var x = e.target.closest('[data-hprm]'); if (!x) return;
+      var f = HP.files.splice(+x.dataset.hprm, 1)[0]; if (f) URL.revokeObjectURL(f.url); hpChips();
+    });
+    $('#hpLog').addEventListener('click', function (e) {
+      var r = e.target.closest('[data-hpretry]'); if (!r || HP.busy) return;
+      var id = +r.dataset.hpretry; HP.busy = true; hpRender();
+      hpUploadAll(id).then(function (res) { toast(res.failed ? (res.error ? res.error.message : 'Some files still didn\'t send.') : 'Sent to Black Daddy Tech', !!res.failed); })
+        .then(function () { HP.busy = false; hpLoad(true); });
+    });
+  }
   function route() {
     $$('.modal').forEach(function (m) { m.remove(); });
     var h = location.hash.replace(/^#/, '') || '/';
@@ -160,6 +389,7 @@
         .catch(function () { shell(false); api('/admin/bootstrap').then(function (b) { b.needsSetup ? viewSetup(b) : viewLogin(b); }); });
     }
     shell(true);
+    hpPeek();
     var v = parts[0] || 'home';
     setNav(v === 'more' ? 'more' : v);
     billBar(v);
@@ -172,6 +402,7 @@
     (views[v] || viewHome)();
   }
   aiInit();
+  hpInit();
   // language switch (English / Hebrew) — anywhere a [data-lang-toggle] button appears
   function langLabels() { $$('[data-lang-toggle]').forEach(function (b) { var t = ADMIN_I18N.lang === 'he' ? 'English' : 'עברית'; if (b.textContent !== t) b.textContent = t; }); }
   document.addEventListener('click', function (e) { if (!e.target.closest('[data-lang-toggle]')) return; ADMIN_I18N.set(ADMIN_I18N.lang === 'he' ? 'en' : 'he'); langLabels(); if ($('#guide') || $('.login.card .notr-page')) route(); });

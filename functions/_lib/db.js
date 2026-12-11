@@ -76,6 +76,12 @@ const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS push_keys (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_enc TEXT NOT NULL, created_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS push_subs (id INTEGER PRIMARY KEY, staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'en', device TEXT, created_at TEXT NOT NULL, last_ok_at TEXT, fails INTEGER NOT NULL DEFAULT 0, last_error TEXT);
    CREATE TABLE IF NOT EXISTS push_sent (k TEXT PRIMARY KEY, at TEXT NOT NULL)`,
+  // v8 — "Message BDT" in the admin assistant: what each staff member sent, and which message each BDT answer belongs to
+  `CREATE TABLE IF NOT EXISTS help_messages (id INTEGER PRIMARY KEY, staff_id INTEGER, staff_name TEXT, body TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '[]', page TEXT, bdt_id TEXT, status TEXT NOT NULL DEFAULT 'sending', error TEXT, created_at TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS help_messages_staff ON help_messages(staff_id, id);
+   ALTER TABLE bdt_messages ADD COLUMN reply_to TEXT;
+   ALTER TABLE bdt_messages ADD COLUMN files TEXT;
+   CREATE INDEX IF NOT EXISTS bdt_messages_reply_to ON bdt_messages(reply_to)`,
 ];
 
 // The 11 items already on the site: photos cut from the store's own Google photos.

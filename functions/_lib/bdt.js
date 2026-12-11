@@ -79,6 +79,37 @@ export async function callBdt(env, path, body, timeoutMs = 10000) {
   return { status: res.status, data };
 }
 
+/** Uploads one message attachment to BDT (§3.1 step 2), signed over the file's SHA-256. The bytes stream straight through. */
+export async function putFile(env, path, body, length, sha256hex, filename) {
+  const link = await getLink(env); if (!link) return { skipped: 'not connected' };
+  const secret = await decrypt(env, link.secret_enc);
+  const ts = String(Math.floor(Date.now() / 1000)), nonce = token(12);
+  let stream = body;
+  if (typeof FixedLengthStream === 'function' && length > 0) {
+    const fixed = new FixedLengthStream(length);
+    body.pipeTo(fixed.writable).catch(() => {});
+    stream = fixed.readable;
+  }
+  const headers = { 'content-type': 'application/octet-stream', 'x-bdt-site': link.site_id, 'x-bdt-timestamp': ts, 'x-bdt-nonce': nonce,
+    'x-bdt-signature': await hmacHex(secret, `${ts}.${nonce}.${sha256hex}`), 'x-bdt-content-sha256': sha256hex, 'user-agent': 'Ageless/1.0' };
+  if (filename) headers['x-bdt-filename'] = encodeURIComponent(String(filename).slice(0, 120));
+  try {
+    const res = await fetch(link.bdt_url.replace(/\/$/, '') + path, { method: 'PUT', headers, body: stream, signal: AbortSignal.timeout(120000) });
+    let data = null; try { data = await res.json(); } catch { /* not JSON */ }
+    return { status: res.status, data };
+  } catch (e) {
+    return { status: 0, data: { error: String(e?.message || e) } };
+  }
+}
+/** Downloads an attachment of a message BDT sent (signed like a push, over an empty body). */
+export async function getFile(env, path) {
+  const link = await getLink(env); if (!link) return null;
+  const secret = await decrypt(env, link.secret_enc);
+  const ts = String(Math.floor(Date.now() / 1000)), nonce = token(12);
+  return fetch(link.bdt_url.replace(/\/$/, '') + path, { headers: { 'x-bdt-site': link.site_id, 'x-bdt-timestamp': ts, 'x-bdt-nonce': nonce,
+    'x-bdt-signature': await hmacHex(secret, `${ts}.${nonce}.`), 'user-agent': 'Ageless/1.0' }, signal: AbortSignal.timeout(30000) }).catch(() => null);
+}
+
 // ---------- issues ----------
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const PHONE_RE = /\+?\d[\d\s().-]{8,}\d/g;

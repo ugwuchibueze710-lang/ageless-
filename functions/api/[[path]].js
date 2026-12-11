@@ -8,6 +8,7 @@ import * as sq from '../_lib/square.js';
 import { notify } from '../_lib/email.js';
 import * as bdt from '../_lib/bdt.js';
 import * as push from '../_lib/push.js';
+import * as help from '../_lib/help.js';
 import { ICONS } from '../_lib/icons.js';
 import { cleanupExpired, availability, publicCatalog, placeHolds, event, loadOrder, markPaid, raiseAlert, orderLink, assertTransition, imgUrl, topSellers } from '../_lib/store.js';
 
@@ -91,6 +92,7 @@ const DESCRIBE = [
   ['POST', /^\/admin\/orders\/(\d+)\/cancel-unpaid$/, (m) => `Canceled unpaid pickup order #${m[1]}`],
   ['POST', /^\/admin\/orders\/(\d+)\/items\/\d+\/remove$/, (m) => `Removed an item from order #${m[1]}`],
   ['POST', /^\/admin\/ai\/chat$/, () => 'Asked the AI assistant'],
+  ['POST', /^\/admin\/help$/, () => 'Sent a message to Black Daddy Tech'],
 ];
 function describe(method, path) {
   for (const [m, re, fn] of DESCRIBE) { if (m !== method) continue; const x = path.match(re); if (x) return fn(x); }
@@ -1714,10 +1716,35 @@ on('POST', '/it/bdt/commands', async ({ env, request, waitUntil }) => {
 });
 on('POST', '/it/bdt/messages', async ({ env, request }) => {
   await bdt.requireBdt(env, request);
-  const b = await readJson(request);
-  await env.DB.prepare('INSERT OR IGNORE INTO bdt_messages (remote_id, from_name, body, sent_at, received_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(str(b.id, 80) || null, str(b.from?.name, 80) || 'BDT', str(b.body, 4000), str(b.sentAt, 40) || nowIso(), nowIso()).run();
+  const b = await readJson(request, 256 * 1024);
+  // Photos, audio and video on an answer stay in BDT; only their details are kept here (the admin loads them through BDT).
+  const files = (Array.isArray(b.attachments) ? b.attachments : []).slice(0, 10)
+    .filter((a) => a && /^[A-Za-z0-9._-]{1,80}$/.test(String(a.ref || '')) && ['image', 'audio', 'video'].includes(a.kind))
+    .map((a) => ({ ref: String(a.ref), kind: a.kind, mime: str(a.mime, 80), filename: str(a.filename, 120), size: int(a.size) }));
+  await env.DB.prepare('INSERT OR IGNORE INTO bdt_messages (remote_id, from_name, body, sent_at, received_at, reply_to, files) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(str(b.id, 80) || null, str(b.from?.name, 80) || 'BDT', text(b.body, 20000), str(b.sentAt, 40) || nowIso(), nowIso(), str(b.inReplyTo?.remoteId, 120) || null, JSON.stringify(files)).run();
   return json({ ok: true });
+});
+
+// ---------- "Message BDT" tab in the admin assistant (every staff member) ----------
+on('GET', '/admin/help', async ({ env, request, url }) => {
+  const me = await requireStaff(env, request);
+  if (url.searchParams.get('peek')) return json({ unread: await help.unread(env, me) });
+  return json(await help.conversation(env, me));
+});
+on('POST', '/admin/help', async ({ env, request }) => {
+  const me = await requireStaff(env, request);
+  await limitOr429(env, request, 'help-send', 30, 3600);
+  return json(await help.send(env, me, await readJson(request), new URL(request.url).origin), 201);
+});
+on('PUT', '/admin/help/:id/files/:ref', async ({ env, request, params }) => {
+  const me = await requireStaff(env, request);
+  await limitOr429(env, request, 'help-file', 120, 3600);
+  return json(await help.upload(env, me, int(params.id) || 0, decodeURIComponent(params.ref), request));
+});
+on('GET', '/admin/help/reply-file/:id/:ref', async ({ env, request, params }) => {
+  const me = await requireStaff(env, request);
+  return help.replyFile(env, me, int(params.id) || 0, decodeURIComponent(params.ref));
 });
 on('POST', '/it/bdt/disconnect', async ({ env, request }) => {
   await bdt.requireBdt(env, request);
