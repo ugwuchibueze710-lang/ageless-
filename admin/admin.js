@@ -89,7 +89,7 @@
     $$('[data-nav]').forEach(function (a) { a.classList.toggle('on', a.dataset.nav === name); });
     $$('[data-perm]').forEach(function (a) { a.hidden = !can(a.dataset.perm); });
   }
-  function shell(on) { $('#top').hidden = !on; $('#tabbar').hidden = !on; $('#aiFab').hidden = !(on && can('ai')); if (!on) $('#aiPanel').hidden = true; }
+  function shell(on) { $('#top').hidden = !on; $('#tabbar').hidden = !on; $('#aiFab').hidden = !(on && can('ai')); if (!on) { $('#aiPanel').hidden = true; $('#billBar').hidden = true; $('#billBar').innerHTML = ''; BILL = { at: 0, p: null }; } }
 
   // ---------------- AI assistant ----------------
   var AI = { msgs: [], status: null };
@@ -162,6 +162,7 @@
     shell(true);
     var v = parts[0] || 'home';
     setNav(v === 'more' ? 'more' : v);
+    billBar(v);
     window.scrollTo(0, 0);
     app.innerHTML = '<p class="muted center pad">Loading…</p>';
     var views = { home: viewHome, orders: parts[1] ? function () { viewOrder(parts[1]); } : viewOrders, products: parts[1] ? function () { viewProduct(parts[1]); } : viewProducts,
@@ -321,21 +322,107 @@
   // Natan and staff with full access pay the bill. The developer only sees whether it's paid. Other staff see nothing.
   function billPayer() { return me.kind === 'main' || (me.role === 'owner' && me.kind !== 'developer'); }
   function billViewer() { return billPayer() || me.kind === 'developer'; }
-  function billBanner() {
-    var box = $('#billBanner'); if (!box || !billPayer()) return;
-    api('/admin/billing').then(function (b) {
-      if (!b || !b.on || b.daysUntilDue > 7 || b.state === 'paid') return;
-      var late = b.daysUntilDue < 0, soon = b.daysUntilDue <= 2;
-      var msg = b.autopay ? 'Your website bill of ' + money(b.plan.totalCents) + ' will be charged automatically on ' + billDate(b.dueDate) + '.'
-        : late ? 'Your website bill of ' + money(b.plan.totalCents) + ' was due on ' + billDate(b.dueDate) + ' (' + billWhen(b.daysUntilDue) + ').'
-        : 'Your website bill of ' + money(b.plan.totalCents) + ' is due ' + billWhen(b.daysUntilDue) + ' (' + billDate(b.dueDate) + ').';
-      box.innerHTML = '<a class="billnote ' + (b.autopay ? 'b-auto' : late ? 'b-late' : soon ? 'b-soon' : 'b-week') + '" href="#/billing"><span class="bn-ico">' + (b.autopay ? '✓' : late ? '!' : '🧾') + '</span><span>' + msg + '</span><span class="bn-go">' + (b.autopay ? 'View' : 'Pay now') + ' →</span></a>';
-    }).catch(function () {});
+  // Payment notice (admin only, never on the public store): a calm card for Natan and staff with full access.
+  // On Home from 7 days before the due date. On the other admin pages only once the payment is past due,
+  // and he can close it there with "Remind me later" (hidden for the rest of the day). Autopay: a short note on Home only.
+  var BILL = { at: 0, p: null };
+  function billInfo() {
+    if (!BILL.p || Date.now() - BILL.at > 5 * 60e3) { BILL.at = Date.now(); BILL.p = api('/admin/billing').catch(function () { BILL.at = 0; return null; }); }
+    return BILL.p;
+  }
+  function billLaterKey(b) { return 'billLater:' + b.dueDate + ':' + new Date().toDateString(); }
+  function billBar(view) {
+    var box = $('#billBar'); if (!box) return;
+    function hide() { box.hidden = true; box.innerHTML = ''; }
+    if (!me || !billPayer()) { hide(); return; }
+    billInfo().then(function (b) {
+      var cur = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'home';
+      if (cur !== view) return; // the page changed while the bill was loading
+      if (!me || !b || !b.on || b.state === 'paid' || typeof b.daysUntilDue !== 'number' || b.daysUntilDue > 7) { hide(); return; }
+      var late = b.daysUntilDue < 0, soon = b.daysUntilDue <= 2, auto = b.autopay && !late, home = view === 'home';
+      if (view === 'billing' || (!home && (!late || localStorage.getItem(billLaterKey(b))))) { hide(); return; }
+      var amt = money(b.plan.totalCents), due = billDate(b.dueDate);
+      var head = auto ? 'Autopay is on' : late ? 'Payment reminder' : soon ? 'Payment due soon' : 'Monthly service payment';
+      var msg = auto ? 'Your monthly service payment of ' + amt + ' will be charged automatically on ' + due + '.'
+        : late ? 'Your monthly service payment of ' + amt + ' was due on ' + due + '. You can pay it securely from the billing page.'
+        : b.daysUntilDue <= 1 ? 'Your monthly service payment of ' + amt + ' is due ' + billWhen(b.daysUntilDue) + ' (' + due + ').'
+        : 'Your monthly service payment of ' + amt + ' is due on ' + due + '.';
+      var cls = auto ? 'b-auto' : late ? 'b-due' : soon ? 'b-soon' : 'b-week';
+      box.innerHTML = '<div class="billbar ' + cls + '" role="status"><span class="bn-ico" aria-hidden="true">' + (auto ? '✓' : '🧾') + '</span>' +
+        '<span class="bb-txt"><b>' + head + '</b><span>' + msg + '</span></span>' +
+        '<span class="bb-acts"><a class="btn small" href="#/billing">' + (auto ? 'View' : 'View and pay') + '</a>' +
+        (late && !home ? '<button class="bb-later" type="button">Remind me later</button>' : '') + '</span></div>';
+      var later = $('.bb-later', box);
+      if (later) later.onclick = function () { try { localStorage.setItem(billLaterKey(b), '1'); } catch (e) {} hide(); };
+      box.hidden = false;
+    });
+  }
+
+  // ---------------- payment reminders on this phone (Chrome web push) ----------------
+  // Natan turns them on once per phone (Chrome asks him to Allow). After that the phone gets one short reminder
+  // 3 days before the monthly payment is due, and one if it becomes past due. Nothing else.
+  var PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var STANDALONE = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  var pushSynced = false;
+  function b64Bytes(s) { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var r = atob(s), u = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) u[i] = r.charCodeAt(i); return u; }
+  function pushSub() {
+    if (!PUSH_OK) return Promise.resolve(null);
+    return navigator.serviceWorker.getRegistration('/admin/').then(function (r) { return r ? r.pushManager.getSubscription() : null; }).catch(function () { return null; });
+  }
+  function pushSave(sub) { return api('/admin/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON(), lang: ADMIN_I18N.lang } }); }
+  function pushOn() {
+    return Promise.resolve(Notification.requestPermission()).then(function (p) {
+      if (p !== 'granted') throw new Error(p === 'denied' ? 'Notifications are blocked for this site. Follow the steps on this card to allow them.' : 'Notifications were not allowed. Tap the button again and choose Allow.');
+      return Promise.all([navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).then(function () { return navigator.serviceWorker.ready; }), api('/admin/push/key')]);
+    }).then(function (x) {
+      var reg = x[0];
+      return reg.pushManager.getSubscription().then(function (old) { return old || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64Bytes(x[1].key) }); });
+    }).then(function (sub) { pushSynced = true; return pushSave(sub); });
+  }
+  function pushCard(box, full) {
+    if (!box || !me || !billPayer()) return;
+    var head = '<div class="pc-head"><span class="pc-ico">🔔</span><div><b>Payment reminders on this phone</b>';
+    function draw(html) {
+      box.innerHTML = html ? '<div class="card pushcard">' + html + '</div>' : '';
+      $$('[data-push]', box).forEach(function (btn) {
+        btn.onclick = function () {
+          var a = btn.dataset.push;
+          if (a === 'later') { try { localStorage.setItem('pushNotNow', String(Date.now() + 30 * 864e5)); } catch (e) {} return draw(''); }
+          if (a === 'on') return act(btn, pushOn(), 'Payment reminders are on for this phone').then(function () { pushCard(box, full); }).catch(function () {});
+          if (a === 'test') return act(btn, pushSub().then(function (s) { if (!s) throw new Error('Payment reminders are not on for this phone yet.'); return api('/admin/push/test', { method: 'POST', body: { endpoint: s.endpoint } }); }), 'Test reminder sent. Check your notifications.').catch(function () {});
+          if (a === 'off') {
+            if (!confirm('Turn off payment reminders on this phone? You will still see the payment notice in the admin.')) return;
+            act(btn, pushSub().then(function (s) {
+              if (!s) return null;
+              return api('/admin/push/unsubscribe', { method: 'POST', body: { endpoint: s.endpoint } }).then(function () { return s.unsubscribe(); });
+            }), 'Payment reminders are off for this phone').then(function () { pushCard(box, full); }).catch(function () {});
+          }
+        };
+      });
+    }
+    var intro = '<p class="muted small">Get a short reminder on this phone a few days before the monthly service payment is due, and one if it becomes past due. Nothing else is sent.</p></div></div>';
+    if (IOS && !STANDALONE) return draw(head + intro + '<ol class="small steps"><li>On iPhone, first add the admin to your Home Screen: tap the Share button, then Add to Home Screen.</li><li>Open the admin from the new Ageless Admin icon.</li><li>Tap Turn on payment reminders there, then tap Allow.</li></ol>');
+    if (!PUSH_OK) return draw(full ? head + intro + '<p class="small">This browser can\'t show payment reminders. Open the admin in Chrome on your phone to turn them on.</p>' : '');
+    if (Notification.permission === 'denied') return draw(head + '<p class="muted small">Notifications are blocked for this site, so payment reminders can\'t reach this phone.</p></div></div>' +
+      '<ol class="small steps"><li>In Chrome, tap the icon to the left of agelessevv.com in the address bar.</li><li>Tap Permissions (or Site settings), then Notifications, and choose Allow.</li><li>Come back here and tap Turn on payment reminders.</li></ol>' +
+      '<button class="btn primary" data-push="on">Turn on payment reminders</button>');
+    pushSub().then(function (sub) {
+      if (sub && Notification.permission === 'granted') {
+        if (!pushSynced) { pushSynced = true; pushSave(sub).catch(function () {}); } // keeps the store's copy up to date (language, who is logged in)
+        if (!full) return draw('');
+        return draw(head + '<p class="small ok-t">On. This phone gets a reminder before the monthly service payment is due, and one if it becomes past due.</p></div></div>' +
+          '<div class="row"><button class="btn" data-push="test">Send a test reminder</button><button class="btn" data-push="off">Turn off on this phone</button></div>');
+      }
+      if (!full && localStorage.getItem('pushNotNow') > Date.now()) return draw('');
+      draw(head + intro + '<div class="row"><button class="btn primary" data-push="on">Turn on payment reminders</button>' + (full ? '' : '<button class="btn" data-push="later">Not now</button>') + '</div><p class="muted small">Chrome will ask to allow notifications. Tap Allow.</p>');
+    });
   }
   function viewBilling() {
     if (!billViewer()) { app.innerHTML = '<p class="alert">Only the store owner can see the website bill.</p>'; return; }
     var q = new URLSearchParams((location.hash.split('?')[1]) || '');
     api('/admin/billing').then(function (b) {
+      BILL = { at: Date.now(), p: Promise.resolve(b) };
       var flash = q.get('billing') === 'paid' ? '<div class="alert ok">Thank you! Your payment went through. The invoice appears below in a moment.</div>'
         : q.get('billing') === 'autopay' ? '<div class="alert ok">Autopay is on. Your card will be charged automatically on each due date.</div>'
         : q.get('billing') === 'cancelled' ? '<div class="alert">No payment was made.</div>' : '';
@@ -362,6 +449,7 @@
         '<div class="card billcard"><div class="row between"><div><div class="muted small">Black Daddy Tech · monthly</div><div class="bill-amt">' + money(b.plan.totalCents) + '<span class="muted">/month</span></div></div><span class="badge ' + st[0] + '">' + esc(st[1]) + '</span></div>' +
           '<table class="simple">' + lines + '<tr><td><b>Total</b></td><td class="right"><b>' + money(b.plan.totalCents) + '</b></td></tr></table>' +
           '<p class="bill-due">' + (late ? '<b class="bad">Was due ' + billDate(b.dueDate) + '</b>' : (b.autopay ? 'Next charge <b>' : 'Next due <b>') + billDate(b.dueDate) + '</b> <span class="muted">(' + billWhen(b.daysUntilDue) + ')</span>') + '</p>' + actions + '</div>' +
+        (b.viewOnly ? '' : '<div id="pushCard"></div>') +
         '<div class="card"><h2>Invoices</h2>' + inv + '</div>' +
         '<p class="muted small">Payments are handled securely by Stripe. Your card number never touches this website.</p>';
       $$('[data-bill]').forEach(function (btn) {
@@ -373,6 +461,7 @@
           }).catch(function (e) { toast(e.message, true); });
         };
       });
+      if (!b.viewOnly) pushCard($('#pushCard'), true);
     }).catch(function (e) { app.innerHTML = '<h1>Website bill</h1><p class="alert">' + esc(e.message) + '</p>'; });
   }
 
@@ -398,7 +487,7 @@
         [d.noQuantity === 0, d.noQuantity ? d.noQuantity + ' product(s) have no quantity yet — <a href="#/stock">set quantities</a> (they cannot be bought until you do)' : 'Every product has a quantity'],
       ];
       if (me.kind === 'developer') check.push([d.email.configured, d.email.configured ? 'Customer emails are on' : 'Customer emails are off (' + d.email.unsent + ' waiting in <a href="#/outbox">Emails</a>)']);
-      app.innerHTML = '<h1>Welcome, ' + esc(me.name.split(' ')[0]) + '</h1><div id="billBanner"></div>' + guideCard(d) +
+      app.innerHTML = '<h1>Welcome, ' + esc(me.name.split(' ')[0]) + '</h1><div id="pushCard"></div>' + guideCard(d) +
         (d.alerts.length ? '<div class="card"><h2>Needs attention</h2>' + d.alerts.map(function (a) { return '<div class="alert bad row between"><span>' + esc(a.message) + (a.order_id ? ' <a href="#/orders/' + a.order_id + '">Open order</a>' : '') + '</span><button class="btn small" data-res="' + a.id + '">Done</button></div>'; }).join('') + '</div>' : '') +
         (R ? '<div class="grid g4">' + stat('Today', R.today) + stat('Last 7 days', R.week) + stat('Last 30 days', R.month) + stat('All time', R.all) + '</div>' +
         '<p class="muted small" style="margin:6px 0 14px">Sales after refunds, from paid website orders.</p>' : '') +
@@ -408,7 +497,7 @@
         '<div><div class="card"><h2>Setup checklist</h2><ul class="checklist">' + check.map(function (c) { return '<li class="' + (c[0] ? 'done' : '') + '">' + c[1] + '</li>'; }).join('') + '</ul></div>' +
         '<div class="card"><h2>Low stock</h2>' + (d.lowStock.length ? '<table class="simple">' + d.lowStock.map(function (l) { return '<tr><td>' + esc(l.name) + (l.vname !== 'Regular' ? ' — ' + esc(l.vname) : '') + '</td><td class="right">' + (l.stock <= 0 ? '<span class="badge b-bad">Out</span>' : l.stock + ' left') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">Nothing low.</p>') + '</div></div></div>';
       $$('[data-res]').forEach(function (b) { b.onclick = function () { act(b, api('/admin/alerts/' + b.dataset.res + '/resolve', { method: 'POST' })).then(viewHome); }; });
-      guideHooks(); billBanner();
+      guideHooks(); pushCard($('#pushCard'), false);
     }).catch(function (e) { app.innerHTML = '<p class="alert bad">' + esc(e.message) + '</p>'; });
   }
   function orderRow(o) {

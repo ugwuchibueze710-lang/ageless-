@@ -72,6 +72,10 @@ const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS site_issues_last ON site_issues(last_seen);
    CREATE TABLE IF NOT EXISTS req_stats (minute TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, total_ms INTEGER NOT NULL DEFAULT 0, pageviews INTEGER NOT NULL DEFAULT 0);
    CREATE TABLE IF NOT EXISTS bdt_messages (id INTEGER PRIMARY KEY, remote_id TEXT UNIQUE, from_name TEXT, body TEXT, sent_at TEXT, received_at TEXT NOT NULL, read_at TEXT)`,
+  // v7 — payment alerts on the owner's phone (Chrome web push): the site's own push keys, each phone that turned alerts on, alerts already sent
+  `CREATE TABLE IF NOT EXISTS push_keys (id INTEGER PRIMARY KEY CHECK (id = 1), public_key TEXT NOT NULL, private_enc TEXT NOT NULL, created_at TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS push_subs (id INTEGER PRIMARY KEY, staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'en', device TEXT, created_at TEXT NOT NULL, last_ok_at TEXT, fails INTEGER NOT NULL DEFAULT 0, last_error TEXT);
+   CREATE TABLE IF NOT EXISTS push_sent (k TEXT PRIMARY KEY, at TEXT NOT NULL)`,
 ];
 
 // The 11 items already on the site: photos cut from the store's own Google photos.
