@@ -1,0 +1,12 @@
+{
+  "name": "Ageless Admin",
+  "short_name": "Ageless Admin",
+  "start_url": "/admin/",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#09080d",
+  "theme_color": "#09080d",
+  "icons": [
+    { "src": "/api/push-icon/icon-192.png", "sizes": "192x192", "type": "image/png" }
+  ]
+}

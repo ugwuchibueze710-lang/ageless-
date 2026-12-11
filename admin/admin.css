@@ -251,6 +251,34 @@ html[dir="rtl"] input[type=email],html[dir="rtl"] input[type=tel],html[dir="rtl"
 .billnote.b-late .bn-ico { background: #ff5d73; color: #fff; }
 .billnote.b-auto { background: rgba(110,231,160,.08); border-color: rgba(110,231,160,.35); }
 [dir="rtl"] .billnote .bn-go { margin-left: 0; margin-right: auto; }
+/* website bill bar — top of every admin page for the owner (red and pulsing while overdue) */
+.billbar-wrap{max-width:1100px;margin:0 auto;padding:14px 16px 0}
+.billbar{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px;text-decoration:none;color:inherit;border:1px solid var(--line);animation:fadeUp .4s ease both}
+.billbar .bn-ico{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;flex:0 0 auto;background:rgba(255,255,255,.08)}
+.billbar .bb-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.billbar .bb-txt b{font-size:16px}
+.billbar .bb-go{margin-left:auto;white-space:nowrap;font-weight:700;padding:9px 16px;border-radius:999px;background:#fff;color:#14101c}
+.billbar.b-week{background:rgba(185,162,255,.10);border-color:rgba(185,162,255,.35)}
+.billbar.b-soon{background:rgba(255,196,87,.14);border:2px solid rgba(255,196,87,.75)}
+.billbar.b-soon .bn-ico{background:#ffcf6b;color:#14101c}
+.billbar.b-late{background:rgba(255,93,115,.18);border:2px solid #ff5d73;box-shadow:0 0 18px rgba(255,93,115,.35)}
+.billbar.b-late .bb-txt b{color:#ff8a9a;text-transform:uppercase;letter-spacing:.04em}
+.billbar.b-late .bn-ico{background:#ff5d73;color:#fff;animation:billPulse 1.6s ease-in-out infinite}
+.billbar.b-late .bb-go{background:#ff5d73;color:#fff}
+.billbar.b-auto{background:rgba(110,231,160,.08);border-color:rgba(110,231,160,.35)}
+.billbar.b-auto .bb-go{background:transparent;color:inherit;padding:0}
+@keyframes billPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,93,115,.75)}50%{box-shadow:0 0 0 9px rgba(255,93,115,0)}}
+@media (prefers-reduced-motion:reduce){.billbar.b-late .bn-ico{animation:none}}
+@media (max-width:600px){.billbar{flex-wrap:wrap}.billbar .bb-txt{flex:1}.billbar .bb-go{margin-left:0;width:100%;text-align:center}}
+[dir="rtl"] .billbar .bb-go{margin-left:0;margin-right:auto}
+.tabbar a.dot-late{position:relative}
+.tabbar a.dot-late::after{content:'';position:absolute;top:3px;right:10px;width:9px;height:9px;border-radius:50%;background:#ff5d73;box-shadow:0 0 8px #ff5d73}
+/* payment alerts card */
+.pushcard .pc-head{display:flex;gap:12px;align-items:flex-start;margin-bottom:10px}
+.pushcard .pc-ico{font-size:22px;line-height:1.2}
+.pushcard .steps{margin:0 0 12px 20px;display:grid;gap:4px}
+[dir="rtl"] .pushcard .steps{margin:0 20px 12px 0}
+.pushcard .ok-t{color:var(--ok);margin-top:2px}
 .billcard .bill-amt { font-size: 2rem; font-weight: 800; margin-top: 2px; }
 .billcard .bill-amt .muted { font-size: 1rem; font-weight: 500; }
 .billcard .simple { width: 100%; margin: 12px 0; }

@@ -9,6 +9,11 @@
 <title>Ageless Admin</title>
 <meta name="theme-color" content="#09080d">
 <link rel="icon" href="/assets/img/logo-sm.png">
+<link rel="manifest" href="/admin/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/api/push-icon/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ageless Admin">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/admin/admin.css">
@@ -28,6 +33,7 @@
   </nav>
   <div class="who"><button class="link lang-toggle notr" data-lang-toggle type="button"></button><span id="whoName"></span><button class="link" id="logoutBtn">Log out</button></div>
 </header>
+<div id="billBar" class="billbar-wrap" hidden></div>
 <main id="app" aria-live="polite"><p class="muted center pad">Loading…</p></main>
 <nav class="tabbar" id="tabbar" hidden>
   <a href="#/" data-nav="home"><b>⌂</b>Home</a>
