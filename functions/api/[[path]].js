@@ -7,6 +7,8 @@ import { aiChat, aiReview, ruleCheck, aiConfigured, allowedPath, riskOf } from '
 import * as sq from '../_lib/square.js';
 import { notify } from '../_lib/email.js';
 import * as bdt from '../_lib/bdt.js';
+import * as push from '../_lib/push.js';
+import { ICONS } from '../_lib/icons.js';
 import { cleanupExpired, availability, publicCatalog, placeHolds, event, loadOrder, markPaid, raiseAlert, orderLink, assertTransition, imgUrl, topSellers } from '../_lib/store.js';
 
 const routes = [];
@@ -1536,7 +1538,12 @@ on('POST', '/it/bdt/connect', async ({ env, request }) => {
   return json({ protocol: bdt.PROTOCOL, site: { name: 'Ageless', url: site, adminUrl: `${site}/admin/`, itUrl: `${site}/admin/#/it` },
     version: bdt.version(env), capabilities: bdt.CAPABILITIES });
 });
-on('GET', '/it/bdt/summary', async ({ env, request }) => { await bdt.requireBdt(env, request); return json(await bdtSummary(env)); });
+on('GET', '/it/bdt/summary', async ({ env, request, waitUntil }) => {
+  await bdt.requireBdt(env, request);
+  // BDT checks the site every 15 minutes: use that beat to send payment reminders to the owner's phone when the bill calls for one.
+  const job = push.billingAlerts(env); waitUntil ? waitUntil(job) : await job;
+  return json(await bdtSummary(env));
+});
 on('GET', '/it/bdt/info', async ({ env, request }) => {
   await bdt.requireBdt(env, request);
   const c = async (q) => (await env.DB.prepare(q).first()).n;
@@ -1742,12 +1749,13 @@ async function requireBillingViewer(env, request) {
   if (!billPayer(me) && me.kind !== 'developer') fail(403, 'Only the store owner can see the website bill.');
   return me;
 }
-on('GET', '/admin/billing', async ({ env, request }) => {
+on('GET', '/admin/billing', async ({ env, request, waitUntil }) => {
   const me = await requireBillingViewer(env, request), viewOnly = !billPayer(me);
   let r;
   try { r = await bdt.callBdt(env, '/api/connect/billing', { action: 'status' }); } catch { return json({ on: false, offline: true, viewOnly }); }
   if (r.skipped || !r.data || r.status >= 400) return json({ on: false, offline: !r.skipped, viewOnly });
-  return json({ ...r.data, viewOnly, canPay: viewOnly ? false : r.data.canPay });
+  const job = push.billingAlerts(env, { billing: r.data }); waitUntil ? waitUntil(job) : await job;
+  return json({ ...r.data, viewOnly, canPay: viewOnly ? false : r.data.canPay, alert: push.alertFor(r.data) });
 });
 on('POST', '/admin/billing', async ({ env, request }) => {
   const me = await requireBillingViewer(env, request); const b = await readJson(request);
@@ -1760,6 +1768,55 @@ on('POST', '/admin/billing', async ({ env, request }) => {
   if (r.status >= 400 || !r.data) fail(r.status >= 400 && r.status < 500 ? 400 : 502, (r.data && r.data.error) || 'Billing is not available right now.');
   await activity(env, me, { pay: 'Opened the website bill payment page', autopay_on: 'Started autopay setup', autopay_off: 'Turned off autopay for the website bill', card: 'Opened card update for the website bill' }[action], null, request, '/admin/billing');
   return json(r.data);
+});
+
+// ---------- payment reminders on the owner's phone (Chrome web push) ----------
+// Only bill payers (Natan and staff with full access) can turn them on. Each phone allows notifications once.
+async function requireBillPayer(env, request) {
+  const me = await requireStaff(env, request);
+  if (!billPayer(me)) fail(403, 'Only the store owner gets payment reminders.');
+  return me;
+}
+on('GET', '/admin/push/key', async ({ env, request }) => {
+  const me = await requireBillPayer(env, request);
+  const mine = (await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE staff_id = ?').bind(me.id).first()).n;
+  return json({ key: await push.publicKey(env), phones: mine });
+});
+on('POST', '/admin/push/subscribe', async ({ env, request, waitUntil }) => {
+  const me = await requireBillPayer(env, request); const b = await readJson(request);
+  const sub = b.subscription || {}, keys = sub.keys || {};
+  if (!push.okEndpoint(sub.endpoint)) fail(400, 'This browser cannot get payment reminders. Please use Chrome.');
+  const p256dh = str(keys.p256dh, 200), auth = str(keys.auth, 100);
+  if (!/^[A-Za-z0-9_-]{80,100}$/.test(p256dh) || !/^[A-Za-z0-9_-]{16,30}$/.test(auth)) fail(400, 'This browser sent an alert key the site cannot use. Please try again in Chrome.');
+  const lang = b.lang === 'he' ? 'he' : 'en', device = str(request.headers.get('user-agent'), 160) || null;
+  const old = await env.DB.prepare('SELECT id, staff_id FROM push_subs WHERE endpoint = ?').bind(sub.endpoint).first();
+  await env.DB.prepare(`INSERT INTO push_subs (staff_id, endpoint, p256dh, auth, lang, device, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET staff_id = excluded.staff_id, p256dh = excluded.p256dh, auth = excluded.auth, lang = excluded.lang, device = excluded.device`)
+    .bind(me.id, sub.endpoint, p256dh, auth, lang, device, nowIso()).run();
+  if (!old) {
+    await activity(env, me, 'Turned on payment reminders on a phone', null, request, '/admin/push/subscribe');
+    // If the bill is already due or overdue, the alert comes right away instead of at the next check.
+    const job = push.billingAlerts(env, { now: true }); waitUntil ? waitUntil(job) : await job;
+  }
+  return json({ ok: true, new: !old });
+});
+on('GET', '/push-icon/:name', async ({ params }) => {
+  const b = ICONS[params.name]; if (!b) return json({ error: 'Not found' }, 404);
+  return new Response(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=604800', 'X-Content-Type-Options': 'nosniff' } });
+});
+on('POST', '/admin/push/unsubscribe', async ({ env, request }) => {
+  const me = await requireBillPayer(env, request); const b = await readJson(request);
+  const r = await env.DB.prepare('DELETE FROM push_subs WHERE endpoint = ? AND staff_id = ?').bind(str(b.endpoint, 1000), me.id).run();
+  if (r.meta && r.meta.changes) await activity(env, me, 'Turned off payment reminders on a phone', null, request, '/admin/push/unsubscribe');
+  return json({ ok: true });
+});
+on('POST', '/admin/push/test', async ({ env, request }) => {
+  const me = await requireBillPayer(env, request); const b = await readJson(request);
+  await limitOr429(env, request, 'push-test', 5, 600);
+  const s = await env.DB.prepare('SELECT * FROM push_subs WHERE endpoint = ? AND staff_id = ?').bind(str(b.endpoint, 1000), me.id).first();
+  if (!s) fail(404, 'Payment reminders are not on for this phone yet. Tap "Turn on payment reminders" first.');
+  if (!(await push.sendOne(env, s, push.billMessage('test', {}, s.lang)))) fail(502, 'The test reminder could not be sent. Please try again in a minute.');
+  return json({ ok: true });
 });
 
 on('GET', '/admin/it', async ({ env, request }) => {

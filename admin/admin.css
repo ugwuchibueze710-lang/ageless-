@@ -251,6 +251,30 @@ html[dir="rtl"] input[type=email],html[dir="rtl"] input[type=tel],html[dir="rtl"
 .billnote.b-late .bn-ico { background: #ff5d73; color: #fff; }
 .billnote.b-auto { background: rgba(110,231,160,.08); border-color: rgba(110,231,160,.35); }
 [dir="rtl"] .billnote .bn-go { margin-left: 0; margin-right: auto; }
+/* payment notice — admin only, calm card for the owner (Home; other admin pages only once past due) */
+.billbar-wrap{max-width:1100px;margin:0 auto;padding:14px 16px 0}
+.billbar{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:var(--r);color:inherit;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--lav);animation:fadeUp .3s ease both}
+.billbar .bn-ico{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;background:rgba(255,255,255,.06);font-size:15px}
+.billbar .bb-txt{display:flex;flex-direction:column;gap:3px;min-width:0;line-height:1.45}
+.billbar .bb-txt b{font-size:15px;font-weight:600}
+.billbar .bb-txt span{opacity:.85}
+.billbar .bb-acts{margin-left:auto;display:flex;align-items:center;gap:10px;flex:0 0 auto}
+.billbar .bb-later{background:none;border:0;color:inherit;opacity:.65;font:inherit;font-size:13px;cursor:pointer;padding:6px 2px}
+.billbar .bb-later:hover{opacity:1;text-decoration:underline}
+.billbar.b-soon,.billbar.b-due{border-left-color:var(--warn)}
+.billbar.b-auto{border-left-color:var(--ok)}
+@media (max-width:600px){.billbar{flex-wrap:wrap}.billbar .bb-txt{flex:1 1 calc(100% - 50px)}.billbar .bb-acts{margin-left:46px}}
+[dir="rtl"] .billbar{border-left:1px solid var(--line);border-right:4px solid var(--lav)}
+[dir="rtl"] .billbar.b-soon,[dir="rtl"] .billbar.b-due{border-right-color:var(--warn)}
+[dir="rtl"] .billbar.b-auto{border-right-color:var(--ok)}
+[dir="rtl"] .billbar .bb-acts{margin-left:0;margin-right:auto}
+@media (max-width:600px){[dir="rtl"] .billbar .bb-acts{margin-right:46px}}
+/* payment reminders card */
+.pushcard .pc-head{display:flex;gap:12px;align-items:flex-start;margin-bottom:10px}
+.pushcard .pc-ico{font-size:22px;line-height:1.2}
+.pushcard .steps{margin:0 0 12px 20px;display:grid;gap:4px}
+[dir="rtl"] .pushcard .steps{margin:0 20px 12px 0}
+.pushcard .ok-t{color:var(--ok);margin-top:2px}
 .billcard .bill-amt { font-size: 2rem; font-weight: 800; margin-top: 2px; }
 .billcard .bill-amt .muted { font-size: 1rem; font-weight: 500; }
 .billcard .simple { width: 100%; margin: 12px 0; }
