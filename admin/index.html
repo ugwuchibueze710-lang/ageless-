@@ -43,11 +43,33 @@
   <a href="#/more" data-nav="more"><b>⋯</b>More</a>
 </nav>
 <div class="toast" id="toast" role="status"></div>
-<button class="ai-fab" id="aiFab" hidden aria-label="Open the AI assistant">✦ Assistant</button>
-<aside class="ai-panel" id="aiPanel" hidden aria-label="AI assistant">
-  <div class="ai-head"><b>✦ Personal assistant</b><span class="muted small" id="aiSub"></span><button class="btn small" id="aiClear" title="Start over">New</button><button class="ai-x" id="aiX" aria-label="Close">×</button></div>
-  <div class="ai-log" id="aiLog"></div>
-  <form class="ai-in" id="aiForm"><textarea id="aiQ" rows="2" placeholder="Ask or tell me what to do… e.g. “Put keychains 50% off until Sunday”"></textarea><button class="btn primary" id="aiSend">Send</button></form>
+<button class="ai-fab" id="aiFab" hidden aria-label="Open the assistant">✦ Assistant</button>
+<aside class="ai-panel" id="aiPanel" hidden aria-label="Assistant">
+  <div class="ai-head"><b id="aiTitle">✦ Personal assistant</b><span class="muted small" id="aiSub"></span><button class="btn small" id="aiClear" title="Start over">New</button><button class="ai-x" id="aiX" aria-label="Close">×</button></div>
+  <div class="ai-tabs" id="aiTabs" role="tablist"><button type="button" role="tab" data-aitab="help">Message BDT</button><button type="button" role="tab" data-aitab="ai">AI assistant</button></div>
+  <div class="ai-pane" id="aiPaneAi">
+    <div class="ai-log" id="aiLog"></div>
+    <form class="ai-in" id="aiForm"><textarea id="aiQ" rows="2" placeholder="Ask or tell me what to do… e.g. “Put keychains 50% off until Sunday”"></textarea><button class="btn primary" id="aiSend">Send</button></form>
+  </div>
+  <div class="ai-pane" id="aiPaneHelp" hidden>
+    <div class="ai-log" id="hpLog"></div>
+    <form class="hp-in" id="hpForm">
+      <div class="hp-rec" id="hpRec" hidden><span class="hp-rec-dot"></span><span id="hpRecWhat">Recording</span><span class="notr" id="hpRecT">0:00</span><button type="button" class="btn small primary" id="hpRecStop">Stop</button><button type="button" class="btn small" id="hpRecCancel">Cancel</button></div>
+      <div class="hp-chips" id="hpChips"></div>
+      <textarea id="hpQ" rows="3" maxlength="5000" placeholder="Tell Black Daddy Tech what you need: what's wrong, or what you'd like changed…"></textarea>
+      <div class="hp-tools">
+        <button type="button" class="hp-tool" id="hpPhoto" title="Add photos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2.5h6L17 7h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/></svg><span>Photo</span></button>
+        <button type="button" class="hp-tool" id="hpVoice" title="Record a voice note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>Voice</span></button>
+        <button type="button" class="hp-tool" id="hpShot" title="Take a screenshot of this screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="7" y="8" width="10" height="8" rx="1"/></svg><span>Screenshot</span></button>
+        <button type="button" class="hp-tool" id="hpVideo" title="Add a video"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5 21 7.5v9l-5-3"/></svg><span>Video</span></button>
+        <button type="button" class="hp-tool" id="hpScreenRec" title="Record your screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><circle cx="12" cy="10" r="2.4" class="fill"/></svg><span>Record screen</span></button>
+        <button class="btn primary" id="hpSend">Send</button>
+      </div>
+      <p class="muted small hp-hint" id="hpHint" hidden>To send a screenshot, take it with your phone's buttons, then tap Photo.</p>
+      <input type="file" id="hpPhotoIn" accept="image/*" multiple hidden>
+      <input type="file" id="hpVideoIn" accept="video/*" hidden>
+    </form>
+  </div>
 </aside>
 <script src="/assets/i18n.js"></script>
 <script src="/admin/i18n-admin.js"></script>
