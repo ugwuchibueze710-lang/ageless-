@@ -1,4 +1,4 @@
-// Delivery-only store helpers: ZIP/state check, sales tax, learned delivery estimates, Shippo tracking.
+// Delivery helpers: ZIP/state check, Indiana sales tax, learned delivery estimates, business days.
 
 // First 3 ZIP digits for each state (USPS ranges). Used for a gentle "does this ZIP match the state?" check.
 const ZIP3 = {
@@ -66,43 +66,3 @@ export async function estimateDays(env, s, state, zip) {
   }
   return { days: def, source: 'default', samples: 0 };
 }
-
-// ---------- Shippo tracking ----------
-export const CARRIERS = [
-  { id: 'usps', name: 'USPS', url: (n) => `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(n)}` },
-  { id: 'ups', name: 'UPS', url: (n) => `https://www.ups.com/track?tracknum=${encodeURIComponent(n)}` },
-  { id: 'fedex', name: 'FedEx', url: (n) => `https://www.fedex.com/fedextrack/?trknbr=${encodeURIComponent(n)}` },
-  { id: 'dhl_express', name: 'DHL', url: (n) => `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${encodeURIComponent(n)}` },
-];
-export function carrierOf(v) {
-  const k = String(v || '').toLowerCase().replace(/[^a-z_]/g, '');
-  return CARRIERS.find((c) => c.id === k || c.name.toLowerCase() === k || (k === 'dhl' && c.id === 'dhl_express')) || null;
-}
-export function trackUrl(carrier, number) {
-  const c = carrierOf(carrier);
-  return c && number ? c.url(number) : null;
-}
-export const shippoOn = (env) => !!env.SHIPPO_API_KEY;
-
-async function shippo(env, method, path, body) {
-  const r = await fetch('https://api.goshippo.com' + path, { method,
-    headers: { Authorization: 'ShippoToken ' + env.SHIPPO_API_KEY, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || j.message || `Shippo error ${r.status}`);
-  return j;
-}
-// Registers a package for webhook updates and returns its current status.
-export async function shippoRegister(env, carrier, number, orderCode) {
-  return shippo(env, 'POST', '/tracks/', { carrier: carrierOf(carrier)?.id || String(carrier).toLowerCase(), tracking_number: number, metadata: 'Order ' + orderCode });
-}
-export async function shippoGet(env, carrier, number) {
-  return shippo(env, 'GET', `/tracks/${encodeURIComponent(carrierOf(carrier)?.id || String(carrier).toLowerCase())}/${encodeURIComponent(number)}`);
-}
-// Short readable form of a Shippo track for the admin and the order page.
-export function trackSummary(t) {
-  const st = t?.tracking_status || {};
-  const loc = st.location ? [st.location.city, st.location.state].filter(Boolean).join(', ') : '';
-  return { status: st.status || 'UNKNOWN', detail: [st.status_details, loc].filter(Boolean).join(' — ').slice(0, 300), at: st.status_date || null, eta: t?.eta || null };
-}
-export const TRACK_WORDS = { PRE_TRANSIT: 'Label created', TRANSIT: 'On the way', OUT_FOR_DELIVERY: 'Out for delivery', AVAILABLE_FOR_PICKUP: 'Ready to collect', DELIVERED: 'Delivered', RETURNED: 'Returned to sender', FAILURE: 'Delivery problem', UNKNOWN: 'Waiting for carrier scan' };

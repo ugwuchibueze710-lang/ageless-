@@ -62,7 +62,8 @@ export async function notify(env, kind, o, items, extra = {}) {
   const eta = !o ? '' : o.fulfillment === 'pickup'
     ? (s.pickup_ready_text ? `<p><b>When will it be ready?</b> ${esc(s.pickup_ready_text)} We'll email you the moment it's ready.</p>` : '')
     : `<p><b>When will it arrive?</b> ${s.shipping_time_text ? esc(s.shipping_time_text) + ' ' : ''}We'll email you the exact delivery day as soon as it ships.</p>`;
-  const arrive = o && o.eta_date ? `<p style="font-size:18px;background:#f3eefc;padding:12px 14px;border-radius:10px">Arriving <b>${esc(prettyDate(o.eta_date))}</b></p>` : '';
+  const arrive = o && o.eta_date ? `<p style="font-size:18px;background:#f3eefc;padding:12px 14px;border-radius:10px">${o.eta_from && o.eta_from !== o.eta_date
+    ? `Estimated delivery: <b>${esc(prettyDate(o.eta_from))}</b> – <b>${esc(prettyDate(o.eta_date))}</b>` : `Arriving <b>${esc(prettyDate(o.eta_date))}</b>`}</p>` : '';
   const etaNote = o && o.eta_note ? `<p>${esc(o.eta_note)}</p>` : '';
   const track = o && o.tracking_number ? `<p>Tracking number: <b>${esc(o.tracking_number)}</b></p>` : '';
   const hours = s.store_hours ? (() => { try { const h = JSON.parse(s.store_hours); return Array.isArray(h) && h.length ? '<p style="color:#555"><b>Store hours</b><br>' + h.map((r) => esc((r.days || r[0] || '') + ': ' + (r.hours || r[1] || ''))).join('<br>') + '</p>' : ''; } catch { return ''; } })() : '';
@@ -79,23 +80,22 @@ export async function notify(env, kind, o, items, extra = {}) {
   const btn = (href, label) => `<p style="margin:18px 0"><a href="${esc(href)}" style="background:#14101c;color:#fff;padding:12px 22px;border-radius:24px;text-decoration:none;font-weight:bold;display:inline-block">${esc(label)}</a></p>`;
   const steps = (n) => `<table style="width:100%;margin:14px 0;border-collapse:collapse"><tr>${['Received', 'Packed', 'Shipped', 'Delivered'].map((w, i) =>
     `<td style="text-align:center;font-size:12px;padding:8px 2px;border-bottom:4px solid ${i <= n ? '#b14dff' : '#e6e0ee'};color:${i <= n ? '#14101c' : '#999'};font-weight:${i === n ? 'bold' : 'normal'}">${w}</td>`).join('')}</tr></table>`;
-  const trackBox = o && o.tracking_number ? `<div style="background:#f3eefc;border-radius:12px;padding:14px 16px;margin:14px 0">
-      <div style="font-size:13px;color:#555">Tracking number</div><div style="font-size:18px;font-weight:bold;letter-spacing:.04em">${esc(o.tracking_number)}</div>
-      ${extra.trackUrl ? btn(extra.trackUrl, 'Track your package') : ''}</div>` : '';
   const M = {
     store_new_order: [s.store_email, `New ${o.fulfillment === 'pickup' ? 'PICKUP' : 'DELIVERY'} order ${o.code} — ${money(o.total_cents)}${unpaid ? ' — PAY AT PICKUP' : ' — PAID'}`,
-      shell(`New order ${o.code}`, `${unpaid ? '<p style="background:#fff3cd;padding:8px 12px;border-radius:8px"><b>Not paid yet</b> — the customer pays when they pick up. Pull the items and keep them aside.</p>' : ''}<p>${esc(o.name)} · ${esc(o.phone)} · ${esc(o.email)}</p>${items_(items)}${totals(o)}${fulfil}${o.notes ? '<p>Note: ' + esc(o.notes) + '</p>' : ''}${o.fulfillment === 'shipping' ? '<p><b>Next step:</b> open <b>Shipping</b> in the admin, print the label and the packing slip, pack it and stick the label on. The mail carrier picks it up at the store.</p>' : ''}${link}`)],
+      shell(`New order ${o.code}`, `${unpaid ? '<p style="background:#fff3cd;padding:8px 12px;border-radius:8px"><b>Not paid yet</b> — the customer pays when they pick up. Pull the items and keep them aside.</p>' : ''}<p>${esc(o.name)} · ${esc(o.phone)} · ${esc(o.email)}</p>${items_(items)}${totals(o)}${fulfil}${o.notes ? '<p>Note: ' + esc(o.notes) + '</p>' : ''}${o.fulfillment === 'shipping' ? '<p><b>Next step:</b> open the order, tap <b>Packaging</b>, pack it and ship it, then tap <b>Sent</b> and give the customer the delivery dates.</p>' : ''}${link}`)],
     customer_confirmation: unpaid
       ? [o.email, `Your Ageless pickup order ${o.code} is reserved`,
         shell('Your order is reserved!', `<p>Thanks, ${first}! Order <b>${o.code}</b> is set aside for you. <b>You pay when you pick it up</b> — cash or card at the counter.</p>${holdLine}${items_(items)}${totals(o)}${eta}${fulfil}${link}`)]
       : [o.email, `Your Ageless order ${o.code} is confirmed`,
         (o.fulfillment === 'shipping'
-          ? shell('We received your order!', `<p>Thank you, ${first}! Your payment went through and we're getting order <b>${o.code}</b> ready to ship.</p>${steps(0)}${arrive || eta}${items_(items)}${totals(o)}${fulfil}<p>We'll email your <b>tracking link</b> as soon as it ships.</p>${link}`)
+          ? shell('We received your order!', `<p>Thank you, ${first}! Your payment went through and we're getting order <b>${o.code}</b> ready to ship.</p>${steps(0)}${items_(items)}${totals(o)}${fulfil}<p>We'll email you when it's on its way, with the <b>estimated delivery dates</b>.</p>${link}`)
           : shell('Thank you for your order!', `<p>Order <b>${o.code}</b> is paid.</p>${items_(items)}${totals(o)}${eta}${fulfil}${holdLine}${link}`))],
     ready_for_pickup: [o.email, `Order ${o.code} is ready for pickup`,
       shell('Your order is ready!', `<p>Good news, ${esc((o.name || '').split(' ')[0])}! Order <b>${o.code}</b> is packed and ready — come pick it up at Ageless.</p>${items_(items)}${unpaid ? `<p><b>Amount due at pickup: ${money(o.total_cents)}</b>${o.tax_cents ? ' (sales tax included)' : ''}.</p>` : '<p>It\'s already paid — just give us your name or order number.</p>'}${fulfil}${holdLine}${hours}${link}`)],
-    shipped: [o.email, `Your order ${o.code} has shipped — track your package`,
-      shell('Your order is on its way!', `<p>Hi ${first}, your order <b>${o.code}</b> has shipped and is heading to you.</p>${trackBox || track}${arrive}${etaNote}${steps(2)}${items_(items)}${fulfil}<p style="color:#555">Tracking can take up to 24 hours to show the first scan.</p>${extra.trackUrl ? '' : link}`)],
+    packing: [o.email, `We're packing your order ${o.code}`,
+      shell('Your order is being packed!', `<p>Hi ${first}, we're packing order <b>${o.code}</b> right now. We'll email you again as soon as it's on its way, with the estimated delivery dates.</p>${steps(1)}${items_(items)}${link}`)],
+    shipped: [o.email, `Your order ${o.code} is on its way${o.eta_date ? ' — arriving by ' + prettyDate(o.eta_date) : ''}`,
+      shell('Your order is on its way!', `<p>Hi ${first}, your order <b>${o.code}</b> has shipped and is heading to you.</p>${arrive}${etaNote}${steps(2)}${items_(items)}${fulfil}${link}`)],
     delivered: [o.email, `Your order ${o.code} was delivered`,
       shell('Your package was delivered!', `<p>Hi ${first}, order <b>${o.code}</b> was delivered. We hope you love it!</p>${steps(3)}${items_(items)}<p>Anything wrong? Just reply to this email and we'll make it right.</p>${link}`)],
     delivery_update: [o.email, `New delivery date for order ${o.code}${o.eta_date ? ': ' + prettyDate(o.eta_date) : ''}`,

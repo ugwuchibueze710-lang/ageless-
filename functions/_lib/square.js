@@ -7,32 +7,7 @@ import { encrypt, decrypt } from './crypto.js';
 
 const VERSION = '2025-10-16';
 export const SCOPES = ['MERCHANT_PROFILE_READ', 'ITEMS_READ', 'ITEMS_WRITE', 'INVENTORY_READ', 'INVENTORY_WRITE',
-  'ORDERS_READ', 'ORDERS_WRITE', 'PAYMENTS_READ', 'PAYMENTS_WRITE', 'PAYMENTS_WRITE_ADDITIONAL_RECIPIENTS'];
-
-// ---------- delivery fee to BDT (Square app fee) ----------
-export const FEE_SCOPE = 'PAYMENTS_WRITE_ADDITIONAL_RECIPIENTS';
-async function tokenScopes(env, accessToken) {
-  try {
-    const r = await fetch(base(env) + '/oauth2/token/status', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken, 'Square-Version': VERSION, 'Content-Type': 'application/json' } });
-    const j = await r.json().catch(() => ({}));
-    return Array.isArray(j.scopes) ? j.scopes : [];
-  } catch { return []; }
-}
-// True when card payments can send the delivery fee to BDT. BDT_DELIVERY_FEE=0 turns it off.
-export async function feeAllowed(env) {
-  if (env.BDT_DELIVERY_FEE === '0') return false;
-  const s = await getSettings(env);
-  if (!s.sq_access) return false;
-  if (s.sq_fee_ok === '1') return true;
-  // Re-check Square at most once an hour (the owner may have allowed it since).
-  if (s.sq_fee_checked_at && Date.now() - Date.parse(s.sq_fee_checked_at) < 3600e3) return false;
-  await setSetting(env, 'sq_fee_checked_at', nowIso());
-  try {
-    const ok = (await tokenScopes(env, await accessToken(env))).includes(FEE_SCOPE);
-    if (ok) await setSetting(env, 'sq_fee_ok', '1');
-    return ok;
-  } catch { return false; }
-}
+  'ORDERS_READ', 'ORDERS_WRITE', 'PAYMENTS_READ', 'PAYMENTS_WRITE'];
 
 export function squareEnv(env) { return env.SQUARE_ENV === 'production' ? 'production' : 'sandbox'; }
 export function base(env) { return squareEnv(env) === 'production' ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com'; }
@@ -50,11 +25,10 @@ export async function isConnected(env) {
   return !!(c && c.locationId && c.env === squareEnv(env) && appConfigured(env));
 }
 
-// sameMerchant: a permissions update (from the developer login) may only re-connect the Square account already connected.
-export async function authorizeUrl(env, redirectUri, sameMerchant = false) {
+export async function authorizeUrl(env, redirectUri) {
   if (!appConfigured(env)) fail(400, 'Square app credentials are not set on the server yet.');
   const state = token(18);
-  await setSetting(env, 'sq_oauth_state', state + '|' + (Date.now() + 15 * 60e3) + (sameMerchant ? '|same' : ''));
+  await setSetting(env, 'sq_oauth_state', state + '|' + (Date.now() + 15 * 60e3)); 
   const u = new URL(base(env) + '/oauth2/authorize');
   u.searchParams.set('client_id', env.SQUARE_APP_ID);
   u.searchParams.set('scope', SCOPES.join(' '));
@@ -66,7 +40,7 @@ export async function authorizeUrl(env, redirectUri, sameMerchant = false) {
 
 export async function completeOAuth(env, codeParam, state, redirectUri) {
   const s = await getSettings(env);
-  const [want, exp, same] = String(s.sq_oauth_state || '').split('|');
+  const [want, exp] = String(s.sq_oauth_state || '').split('|');
   if (!want || !state || !timingSafeEqual(want, state) || Date.now() > Number(exp)) fail(400, 'Square connection link expired. Please click Connect Square again.');
   await setSetting(env, 'sq_oauth_state', '');
   const body = { client_id: env.SQUARE_APP_ID, client_secret: env.SQUARE_APP_SECRET, code: codeParam, grant_type: 'authorization_code' };
@@ -74,13 +48,7 @@ export async function completeOAuth(env, codeParam, state, redirectUri) {
   const r = await fetch(base(env) + '/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Square-Version': VERSION }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) { await log(env, 'error', 'Square OAuth token exchange failed', j); fail(502, 'Square did not accept the connection. Please try again.'); }
-  if (same === 'same' && s.sq_merchant_id && j.merchant_id && j.merchant_id !== s.sq_merchant_id) {
-    await log(env, 'warn', 'Square permissions update refused: a different Square account was used', { merchant: j.merchant_id });
-    fail(400, 'That was a different Square account. Sign in with the Ageless Square account to update the permissions.');
-  }
   await storeTokens(env, j);
-  // Whether Natan allowed the delivery-fee split (Square app fee to BDT, which pays for the shipping labels).
-  await setSetting(env, 'sq_fee_ok', (await tokenScopes(env, j.access_token)).includes(FEE_SCOPE) ? '1' : '');
   // pick the store location
   const locs = await api(env, 'GET', '/v2/locations');
   const active = (locs.locations || []).filter((l) => l.status === 'ACTIVE');
@@ -272,13 +240,11 @@ export async function createOrder(env, o, items, shippingCents, tax) {
   const r = await api(env, 'POST', '/v2/orders', { idempotency_key: 'ord-' + o.code, order: orderBody(c, o, items, shippingCents, tax) });
   return r.order;
 }
-export async function createPayment(env, { sourceId, verificationToken, amount, orderId, o, appFeeCents = 0 }) {
+export async function createPayment(env, { sourceId, verificationToken, amount, orderId, o }) {
   const c = await connection(env);
   const body = { source_id: sourceId, idempotency_key: 'pay-' + o.code + '-' + crypto.randomUUID().slice(0, 8), amount_money: { amount, currency: 'USD' },
     order_id: orderId, location_id: c.locationId, autocomplete: true, reference_id: o.code, buyer_email_address: o.email, note: 'Ageless website order ' + o.code };
   if (verificationToken) body.verification_token = verificationToken;
-  // The delivery fee goes to Black Daddy Tech (the app developer), who pays for the shipping label.
-  if (appFeeCents > 0) body.app_fee_money = { amount: appFeeCents, currency: 'USD' };
   if (o.fulfillment === 'shipping') body.shipping_address = { address_line_1: o.ship_street, address_line_2: o.ship_street2 || undefined, locality: o.ship_city, administrative_district_level_1: o.ship_state, postal_code: o.ship_zip, country: 'US' };
   return (await api(env, 'POST', '/v2/payments', body)).payment;
 }

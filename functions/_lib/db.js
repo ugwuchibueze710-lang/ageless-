@@ -113,6 +113,8 @@ const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS idx_orders_zip ON orders(ship_zip);
    CREATE INDEX IF NOT EXISTS idx_orders_tracker ON orders(tracker_id);
    UPDATE settings SET v = '' WHERE k = 'shipping_time_text' AND v = 'Usually arrives in 3–5 business days.'`,
+  // v10 — the store packs and sends deliveries itself and gives the customer a delivery window (first – last day)
+  `ALTER TABLE orders ADD COLUMN eta_from TEXT`,
 ];
 
 // The 11 items already on the site: photos cut from the store's own Google photos.
@@ -155,11 +157,6 @@ const DEFAULT_SETTINGS = {
   tax_state: 'IN', tax_rate_bp: '700', tax_shipping: '1', tax_label: 'Indiana sales tax',
   // Reserve now, pay at the store: items are held this many hours, then go back on the shelf.
   reserve_hold_hours: '48',
-  // Shipping labels (BDT's shared shipping account): package size/weight, ship-from address, automatic USPS pickup.
-  item_weight_grams: '200', packaging_weight_grams: '60', parcel_in: '10x8x4',
-  ship_from_name: 'Ageless', ship_from_street1: '800 N Green River Rd', ship_from_street2: 'Eastland Mall', ship_from_city: 'Evansville', ship_from_state: 'IN', ship_from_zip: '47715', ship_from_phone: '3175992537',
-  label_auto: 'on', label_format: '4x6', printnode_printer_id: '', last_pickup: '', auto_pickup: 'on',
-  carrier_pickup_note: 'Ageless store inside Eastland Mall - ask at the counter.',
 };
 
 // Active sale percent for a product's category (0 when no sale).

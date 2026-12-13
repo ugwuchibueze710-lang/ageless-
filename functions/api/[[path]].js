@@ -6,8 +6,7 @@ import { hashPassword, verifyPassword, passwordProblem, createSession, clearCook
 import { aiChat, aiReview, ruleCheck, aiConfigured, allowedPath, riskOf } from '../_lib/ai.js';
 import * as sq from '../_lib/square.js';
 import { notify, prettyDate } from '../_lib/email.js';
-import { zipMatchesState, taxInfo, taxFor, estimateDays, addBusinessDays, businessDaysBetween, storeToday, carrierOf, trackUrl, TRACK_WORDS, CARRIERS } from '../_lib/delivery.js';
-import * as ship from '../_lib/carrier.js';
+import { zipMatchesState, taxInfo, taxFor, estimateDays, addBusinessDays, businessDaysBetween, storeToday } from '../_lib/delivery.js';
 import * as bdt from '../_lib/bdt.js';
 import * as push from '../_lib/push.js';
 import * as help from '../_lib/help.js';
@@ -106,7 +105,7 @@ function describe(method, path) {
 // ======================================================================
 function deliveryInfo(env, s) {
   const t = taxInfo(s);
-  return { feeCents: shippingConfigured(s) ? shippingFor(s, 0) : null, live: ship.carrierReady(env, s), freeOverCents: s.shipping_free_over_cents ? Number(s.shipping_free_over_cents) : null,
+  return { feeCents: shippingConfigured(s) ? shippingFor(s, 0) : null, freeOverCents: s.shipping_free_over_cents ? Number(s.shipping_free_over_cents) : null,
     taxState: t.state, taxPercent: t.bp / 100, taxLabel: t.label, days: Math.trunc(Number(s.delivery_days)) || 4, reserveHours: reserveHours(s) };
 }
 on('GET', '/config', async ({ env }) => {
@@ -149,9 +148,9 @@ on('GET', '/img/:id', async ({ env, params }) => {
 
 // ---------- shipping / payment options ----------
 function safeJson(v, d) { try { const x = JSON.parse(v || ''); return x ?? d; } catch { return d; } }
-// Delivery needs online payment, so it only appears once Square is connected. The price comes live from
-// BDT's shared shipping (USPS); the store's own delivery fee, if set, is only the fallback.
-function shippingOn(env, s, connected) { return connected && s.shipping_enabled === '1' && (shippingConfigured(s) || ship.carrierReady(env, s)); }
+// Delivery needs online payment, so it only appears once Square is connected and the store has set its delivery fee.
+// The delivery fee is the store's own (Settings), paid to the store with the order.
+function shippingOn(env, s, connected) { return connected && s.shipping_enabled === '1' && shippingConfigured(s); }
 // Without Square, pay-at-pickup is the only way to order, so it is always on then.
 function payInStoreOn(s, connected) { return s.pickup_enabled === '1' && (!connected || s.pay_in_store_enabled === '1'); }
 // Reserve now, pay at the store: how long the items are held (hours).
@@ -228,6 +227,40 @@ function readCustomer(b) {
   return o;
 }
 
+// Address suggestions while the buyer types (US only). The lookup runs on the server, so the shopper's browser
+// only ever talks to this website. Uses GEOAPIFY_API_KEY when set, otherwise the free OpenStreetMap search.
+const STATE_CODES = { alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE', 'district of columbia': 'DC',
+  florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD',
+  massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ',
+  'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI',
+  'south carolina': 'SC', 'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY' };
+async function suggestAddresses(env, q) {
+  const out = [], seen = new Set();
+  const push = (it) => { if (!it.street || !it.city || !US_STATES.includes(it.state) || !/^\d{5}$/.test(it.zip)) return; const k = `${it.street}|${it.city}|${it.zip}`; if (seen.has(k)) return; seen.add(k); out.push({ ...it, label: `${it.street}, ${it.city}, ${it.state} ${it.zip}` }); };
+  if (env.GEOAPIFY_API_KEY) {
+    const u = new URL('https://api.geoapify.com/v1/geocode/autocomplete');
+    u.search = new URLSearchParams({ text: q, filter: 'countrycode:us', bias: 'proximity:-87.52,37.97', format: 'json', limit: '6', lang: 'en', apiKey: env.GEOAPIFY_API_KEY }).toString();
+    const j = await (await fetch(u, { signal: AbortSignal.timeout(4000) })).json();
+    for (const x of j.results || []) push({ street: [x.housenumber, x.street].filter(Boolean).join(' '), city: x.city || x.town || x.village || '', state: String(x.state_code || '').toUpperCase(), zip: String(x.postcode || '').slice(0, 5) });
+  } else {
+    const u = new URL('https://photon.komoot.io/api/');
+    u.search = new URLSearchParams({ q, lang: 'en', limit: '10', lat: '37.97', lon: '-87.52' }).toString();
+    const j = await (await fetch(u, { headers: { 'User-Agent': 'agelessevv.com address suggestions' }, signal: AbortSignal.timeout(4000) })).json();
+    for (const f of j.features || []) {
+      const p = f.properties || {};
+      if (String(p.countrycode || '').toUpperCase() !== 'US') continue;
+      push({ street: [p.housenumber, p.street || (p.housenumber ? '' : p.name)].filter(Boolean).join(' '), city: p.city || p.town || p.village || p.district || '', state: STATE_CODES[String(p.state || '').toLowerCase()] || '', zip: String(p.postcode || '').slice(0, 5) });
+    }
+  }
+  return out.slice(0, 5);
+}
+on('GET', '/address/suggest', async ({ env, request, url }) => {
+  await limitOr429(env, request, 'addr', 120, 600);
+  const q = str(url.searchParams.get('q'), 120);
+  if (q.length < 4) return json({ results: [] });
+  try { return json({ results: await suggestAddresses(env, q) }); } catch { return json({ results: [] }); }
+});
+
 on('POST', '/checkout/quote', async ({ env, request }) => {
   await limitOr429(env, request, 'quote', 60, 60);
   await cleanupAll(env, request);
@@ -240,14 +273,13 @@ on('POST', '/checkout/quote', async ({ env, request }) => {
   if (fulfillment === 'pickup' && s.pickup_enabled !== '1') problems.push({ reason: 'In-store pickup is not available right now.' });
   const a = b.address || {};
   const state = US_STATES.includes(str(a.state, 2).toUpperCase()) ? str(a.state, 2).toUpperCase() : '', zip = isZip(str(a.zip, 10)) ? str(a.zip, 10) : '';
-  // Live delivery price for this address and weight (USPS through BDT); the store's own fee is the fallback.
-  const live = fulfillment === 'shipping' && zip ? await liveShipping(env, s, { street: str(a.street, 120), street2: str(a.street2, 120), city: str(a.city, 60), state, zip }, lines, subtotal) : null;
-  const shipping = fulfillment !== 'shipping' ? 0 : live ? live.cents : shippingConfigured(s) ? shippingFor(s, subtotal) : null;
+  // The store's own delivery fee (Settings → flat rate or by order total).
+  const shipping = fulfillment !== 'shipping' ? 0 : shippingConfigured(s) ? shippingFor(s, subtotal) : null;
   const tax = fulfillment === 'pickup' || state ? orderTax(s, fulfillment, state, subtotal, shipping || 0) : 0;
-  const est = fulfillment !== 'shipping' ? null : live?.days ? { days: live.days, source: 'carrier' } : await estimateDays(env, s, state, zip);
+  const est = fulfillment !== 'shipping' ? null : await estimateDays(env, s, state, zip);
   const saved = lines.reduce((t, l) => t + (l.list_cents ? (l.list_cents - l.unit_cents) * l.qty : 0), 0);
   const ti = taxInfo(s);
-  return json({ subtotal_cents: subtotal, saved_cents: saved, shipping_cents: shipping, shipping_known: fulfillment !== 'shipping' || shipping != null, shipping_service: live?.serviceName || null,
+  return json({ subtotal_cents: subtotal, saved_cents: saved, shipping_cents: shipping, shipping_known: fulfillment !== 'shipping' || shipping != null, shipping_service: null,
     free_over_cents: s.shipping_free_over_cents ? Number(s.shipping_free_over_cents) : null,
     tax_cents: tax, tax_known: fulfillment === 'pickup' || !!state, tax_label: ti.label, tax_percent: ti.bp / 100, tax_state: ti.state, total_cents: subtotal + (shipping || 0) + tax,
     zip_ok: state && zip ? zipMatchesState(zip, state) : true,
@@ -270,12 +302,10 @@ on('POST', '/checkout/start', async ({ env, request }) => {
   if (cust.fulfillment === 'pickup' && s.pickup_enabled !== '1') fail(400, 'In-store pickup is not available right now.');
   const { lines, problems, subtotal } = await cartLines(env, b.items, s);
   if (problems.length) fail(409, problems[0].reason, { problems });
-  let live = null, shipping = 0;
+  let shipping = 0;
   if (cust.fulfillment === 'shipping') {
-    live = await liveShipping(env, s, { name: cust.name, street: cust.ship_street, street2: cust.ship_street2, city: cust.ship_city, state: cust.ship_state, zip: cust.ship_zip, phone: cust.phone, email: cust.email }, lines, subtotal);
-    if (live) shipping = live.cents;
-    else if (shippingConfigured(s)) shipping = shippingFor(s, subtotal);
-    else fail(503, "We couldn't get a delivery price for this address right now. Please check the address and try again, or choose in-store pickup.");
+    if (!shippingConfigured(s)) fail(400, 'Delivery is not available yet — please choose in-store pickup.');
+    shipping = shippingFor(s, subtotal);
   }
   // createOrderRow already saves the order lines.
   const { o, access } = await createOrderRow(env, cust, lines, subtotal, shipping, 'pending_payment', 'card');
@@ -288,9 +318,9 @@ on('POST', '/checkout/start', async ({ env, request }) => {
   }
   // Indiana sales tax (7%): pickups, and deliveries to Indiana (items + delivery). Square charges the same.
   const tax = orderTax(s, cust.fulfillment, cust.ship_state, subtotal, shipping);
-  const est = cust.fulfillment !== 'shipping' ? null : live?.days ? { days: live.days } : await estimateDays(env, s, cust.ship_state, cust.ship_zip);
-  await env.DB.prepare('UPDATE orders SET tax_cents = ?, total_cents = ?, hold_expires_at = ?, ship_shipment_id = ?, ship_rate_id = ?, ship_service = ?, ship_rate_cents = ? WHERE id = ?')
-    .bind(tax, subtotal + shipping + tax, held.expiresAt, live?.shipmentId || null, live?.rateId || null, live?.service || null, live?.rateCents ?? null, o.id).run();
+  const est = cust.fulfillment !== 'shipping' ? null : await estimateDays(env, s, cust.ship_state, cust.ship_zip);
+  await env.DB.prepare('UPDATE orders SET tax_cents = ?, total_cents = ?, hold_expires_at = ? WHERE id = ?')
+    .bind(tax, subtotal + shipping + tax, held.expiresAt, o.id).run();
   await event(env, o.id, 'customer', 'created', `Checkout started; items held until ${held.expiresAt}${est ? `. Estimate shown: about ${est.days} business days` : ''}`);
   return json({ code: o.code, token: access, subtotal_cents: subtotal, shipping_cents: shipping, tax_cents: tax, total_cents: subtotal + shipping + tax, hold_expires_at: held.expiresAt });
 });
@@ -400,7 +430,7 @@ async function orderByToken(env, codeParam, tok) {
   return o;
 }
 
-on('POST', '/checkout/pay', async ({ env, request, waitUntil }) => {
+on('POST', '/checkout/pay', async ({ env, request }) => {
   await assertOnline(env);
   await limitOr429(env, request, 'pay', 20, 600);
   const b = await readJson(request);
@@ -430,35 +460,18 @@ on('POST', '/checkout/pay', async ({ env, request, waitUntil }) => {
     if (!b.acceptTotal || int(b.acceptTotal) !== total) fail(409, `The total changed to ${money(total)}. Please confirm to pay.`, { newTotal: total, taxCents: tax });
   }
   await env.DB.prepare('UPDATE orders SET square_order_id = ?, updated_at = ? WHERE id = ?').bind(sOrder.id, nowIso(), o.id).run();
-  let pay, feeSent = 0;
+  let pay;
   try {
-    // The delivery fee goes to Black Daddy Tech, which pays for the shipping label (Square app fee).
-    // Natan gets the product price and the Indiana sales tax. Without that Square permission it is a normal payment.
-    const deliveryFee = o.fulfillment === 'shipping' && (await sq.feeAllowed(env)) ? Math.max(0, Math.min(Number(o.shipping_cents) || 0, Math.floor(total * 0.9))) : 0;
-    const payArgs = { sourceId, verificationToken: str(b.verificationToken, 2000) || null, amount: total, orderId: sOrder.id, o };
-    try {
-      pay = await sq.createPayment(env, { ...payArgs, appFeeCents: deliveryFee });
-      feeSent = deliveryFee;
-    } catch (e1) {
-      // Square refused only the fee split (missing permission): nothing was charged, so take the payment without it.
-      const feeProblem = deliveryFee > 0 && (e1.square || []).some((x) => /SCOPE|APP_FEE|ADDITIONAL_RECIPIENT/i.test(`${x.code || ''} ${x.detail || ''} ${x.field || ''}`));
-      if (!feeProblem) throw e1;
-      await log(env, 'warn', 'Delivery fee could not go to BDT; the payment was taken without it', { code: o.code, error: e1.message });
-      await setSetting(env, 'sq_fee_ok', '');
-      pay = await sq.createPayment(env, { ...payArgs, appFeeCents: 0 });
-    }
+    // The whole payment (products, delivery fee and Indiana sales tax) goes to the store's Square account.
+    pay = await sq.createPayment(env, { sourceId, verificationToken: str(b.verificationToken, 2000) || null, amount: total, orderId: sOrder.id, o });
   } catch (e) {
     await env.DB.prepare("UPDATE orders SET status = 'payment_failed', payment_status = 'FAILED', updated_at = ? WHERE id = ?").bind(nowIso(), o.id).run();
     await event(env, o.id, 'square', 'payment_failed', e.message);
     fail(402, 'Your card was not charged: ' + (e.square?.[0]?.code === 'GENERIC_DECLINE' ? 'the card was declined.' : e.message), { retry: true });
   }
   o.items = lines;
-  if (feeSent && pay.status !== 'FAILED' && pay.status !== 'CANCELED') {
-    await env.DB.prepare('UPDATE orders SET delivery_fee_cents = ? WHERE id = ?').bind(feeSent, o.id).run().catch(() => {});
-    await event(env, o.id, 'square', 'delivery_fee', `${money(feeSent)} delivery fee paid to Black Daddy Tech for the shipping label`).catch(() => {});
-  }
   if (pay.status === 'COMPLETED') {
-    if (await markPaid(env, { ...o, total_cents: total }, pay, 'customer')) await afterPaid(env, request, o.id, waitUntil);
+    if (await markPaid(env, { ...o, total_cents: total }, pay, 'customer')) await afterPaid(env, request, o.id);
     return json({ status: 'paid', code: o.code });
   }
   await env.DB.prepare('UPDATE orders SET payment_status = ?, square_payment_id = ?, updated_at = ? WHERE id = ?').bind(pay.status, pay.id, nowIso(), o.id).run();
@@ -466,172 +479,24 @@ on('POST', '/checkout/pay', async ({ env, request, waitUntil }) => {
   return json({ status: 'processing', code: o.code, message: 'Your payment is processing. We will email you when it is confirmed.' });
 });
 
-async function afterPaid(env, request, orderId, waitUntil) {
+async function afterPaid(env, request, orderId) {
   const o = await loadOrder(env, 'id', orderId);
   const site = siteUrl(request, env);
-  // Delivery: the estimated arrival day is set right away, so the confirmation email already shows it.
-  if (o.fulfillment === 'shipping' && !o.eta_date) {
-    const S = await getSettings(env);
-    const est = await estimateDays(env, S, o.ship_state, o.ship_zip);
-    const eta = addBusinessDays(storeToday(), est.days + 1);
-    await env.DB.prepare('UPDATE orders SET eta_date = ? WHERE id = ? AND eta_date IS NULL').bind(eta, o.id).run();
-    o.eta_date = eta;
-  }
   await notify(env, 'store_new_order', o, o.items, { link: `${site}/admin/#/orders/${o.id}`, linkText: 'Open in admin' });
   await notify(env, 'customer_confirmation', o, o.items, { link: await customerLink(env, site, o.code), linkText: 'View your order' });
-  if (o.fulfillment !== 'shipping') return;
-  // The shipping label is bought in the background, so payment is never slowed down or blocked by it.
-  const job = autoLabel(env, o.id).catch((e) => log(env, 'error', 'Automatic shipping label failed', { code: o.code, error: String(e && e.message || e) }));
-  if (waitUntil) waitUntil(job); else await job;
-}
-
-// ======================================================================
-// SHIPPING — live prices, labels, USPS pickup and tracking through BDT's shared shipping account.
-// The store packs the order and sticks the label on; USPS picks it up at the store.
-// ======================================================================
-async function liveShipping(env, s, address, lines, subtotal) {
-  if (!ship.carrierReady(env, s)) return null;
-  try {
-    const q = await ship.quoteRate(env, s, address, lines, 8000);
-    const free = s.shipping_free_over_cents && subtotal >= Number(s.shipping_free_over_cents);
-    return { ...q, rateCents: q.cents, cents: free ? 0 : q.cents };
-  } catch (e) {
-    await log(env, 'warn', 'Live delivery price unavailable', { error: ship.plain(e && e.message) });
-    return null;
-  }
-}
-async function orderWeightLines(env, o) {
-  const ids = o.items.map((i) => i.variation_id).filter(Boolean);
-  const w = ids.length ? (await env.DB.prepare(`SELECT v.id, COALESCE(v.weight_grams, p.weight_grams) AS g FROM variations v JOIN products p ON p.id = v.product_id WHERE v.id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results : [];
-  const byId = Object.fromEntries(w.map((r) => [r.id, r.g]));
-  return o.items.filter((i) => !['refunded', 'canceled'].includes(i.status)).map((i) => ({ qty: i.qty, weight_grams: byId[i.variation_id] || null }));
-}
-const OPEN_FOR_LABEL = "('paid','processing','awaiting_approval')";
-const storeDay = (iso) => (iso ? new Date(Date.parse(iso) - 6 * 3600e3).toISOString().slice(0, 10) : null);
-
-/** Buys the label for a paid delivery order, once. force = someone pressed "Make label" (also retries a failed one). */
-async function autoLabel(env, orderId, force = false) {
-  const s = await getSettings(env);
-  if (!ship.carrierReady(env, s)) return { ok: false, error: 'Shipping is not connected yet.' };
-  if (!force && s.label_auto === 'off') return { ok: false, error: 'Automatic labels are turned off.' };
-  const claim = await env.DB.prepare(`UPDATE orders SET label_status = 'buying', label_error = NULL, updated_at = ? WHERE id = ? AND fulfillment = 'shipping' AND status IN ${OPEN_FOR_LABEL}
-    AND (label_status IS NULL${force ? " OR label_status IN ('failed', 'held')" : ''})`).bind(nowIso(), orderId).run();
-  if (!claim.meta.changes) return { ok: false, error: 'This order already has a label, or it is not a paid delivery order.' };
-  const o = await loadOrder(env, 'id', orderId);
-  try {
-    const lines = await orderWeightLines(env, o);
-    const fresh = async () => {
-      const q = await ship.quoteRate(env, s, { name: o.name, street: o.ship_street, street2: o.ship_street2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip, phone: o.phone, email: o.email }, lines, 15000);
-      return ship.buyLabel(env, q.shipmentId, q.rateId);
-    };
-    let lab;
-    if (o.ship_shipment_id && o.ship_rate_id) { try { lab = await ship.buyLabel(env, o.ship_shipment_id, o.ship_rate_id); } catch { lab = await fresh(); } }
-    else lab = await fresh();
-    if (!lab.pngUrl && !lab.pdfUrl) throw new Error('No label came back.');
-    if (!lab.trackingNumber) throw new Error('No tracking number came back.');
-    let eta = lab.etaDate;
-    if (!eta) eta = o.eta_date || addBusinessDays(storeToday(), (await estimateDays(env, s, o.ship_state, o.ship_zip)).days);
-    const now = nowIso();
-    await env.DB.prepare(`UPDATE orders SET label_status = 'ready', label_url = ?, label_pdf_url = ?, label_format = ?, label_error = NULL, label_bought_at = ?, tracking_carrier = 'usps', tracking_number = ?,
-        tracker_id = ?, ship_shipment_id = COALESCE(?, ship_shipment_id), ship_service = COALESCE(?, ship_service), eta_date = ?, eta_days = COALESCE(eta_days, ?),
-        tracking_status = COALESCE(tracking_status, 'PRE_TRANSIT'), updated_at = ? WHERE id = ?`)
-      .bind(lab.pngUrl || lab.pdfUrl, lab.pdfUrl, s.label_format === 'letter' ? 'letter' : '4x6', now, lab.trackingNumber, lab.trackerId, lab.shipmentId || null, lab.service || null,
-        eta, Math.min(60, businessDaysBetween(o.paid_at || o.created_at, eta)), now, orderId).run();
-    await event(env, orderId, 'system', 'label', 'Shipping label ready to print');
-    if (lab.pdfUrl) {
-      try { await ship.sendToPrinter(env, s, lab.pdfUrl, `Order ${o.code}`); }
-      catch (e) { await log(env, 'warn', 'Shipping label could not be sent to the printer', { code: o.code, error: ship.plain(e && e.message) }); }
-    }
-    await autoPickup(env, s, lab.shipmentId || o.ship_shipment_id).catch((e) => log(env, 'warn', 'Automatic USPS pickup could not be booked', { code: o.code, error: ship.plain(e && e.message) }));
-    return { ok: true };
-  } catch (e) {
-    const msg = ship.plain(e && e.message || e);
-    await env.DB.prepare("UPDATE orders SET label_status = 'failed', label_error = ?, updated_at = ? WHERE id = ?").bind(msg, nowIso(), orderId).run();
-    await event(env, orderId, 'system', 'label_failed', msg);
-    await log(env, 'error', 'Shipping label could not be made', { code: o.code, error: msg });
-    await raiseAlert(env, 'label', `The shipping label for order ${o.code} could not be made. BDT has been told.`, orderId).catch(() => {});
-    return { ok: false, error: msg };
-  }
-}
-
-// USPS picks up at the store: one free pickup a business day covers every package. The first label of the day books it.
-function nextPickupDay() {
-  const now = new Date(Date.now() - 6 * 3600e3); // store (Central) time
-  const today = now.toISOString().slice(0, 10), w = now.getUTCDay();
-  // Same day if it's a weekday before 10 AM store time, otherwise the next business day.
-  if (w !== 0 && w !== 6 && now.getUTCHours() < 10) return today;
-  return addBusinessDays(now, 1);
-}
-async function autoPickup(env, s, shipmentId) {
-  if (s.auto_pickup === 'off' || !shipmentId) return null;
-  const day = nextPickupDay();
-  let last = null; try { last = JSON.parse(s.last_pickup || 'null'); } catch { last = null; }
-  if (last && last.date === day) return last;
-  // Claim the day first so two labels bought at once don't book two pickups.
-  const claim = await env.DB.prepare("INSERT OR IGNORE INTO settings (k, v) VALUES (?, ?)").bind('pickup_claim_' + day, nowIso()).run();
-  if (!claim.meta.changes) return null;
-  try {
-    const p = await ship.schedulePickup(env, s, shipmentId, day, 1);
-    const rec = { ...p, date: day, by: 'automatic', at: nowIso() };
-    await setSetting(env, 'last_pickup', JSON.stringify(rec));
-    return rec;
-  } catch (e) {
-    await env.DB.prepare('DELETE FROM settings WHERE k = ?').bind('pickup_claim_' + day).run().catch(() => {});
-    throw e;
-  }
-}
-
-/** Moves a labelled order to Shipped (staff tapped "Handed to USPS", or the first scan arrived) and emails the customer once. */
-async function markShipped(env, o, actor, site) {
-  if (!['paid', 'processing', 'awaiting_approval'].includes(o.status)) return false;
-  if (o.items.some((i) => i.status === 'awaiting_approval' || i.status === 'unavailable')) fail(400, 'Resolve the unavailable item first (substitute or refund).');
-  assertTransition(o.status, 'shipped');
-  const now = nowIso();
-  const eta = o.eta_date || addBusinessDays(storeToday(), (await estimateDays(env, await getSettings(env), o.ship_state, o.ship_zip)).days);
-  const upd = await env.DB.prepare(`UPDATE orders SET status = 'shipped', shipped_at = COALESCE(shipped_at, ?), packaged_at = COALESCE(packaged_at, ?), eta_date = ?, updated_at = ?
-    WHERE id = ? AND status IN ${OPEN_FOR_LABEL}`).bind(now, now, eta, now, o.id).run();
-  if (!upd.meta.changes) return false;
-  await event(env, o.id, actor, 'status', `${o.status} → shipped`);
-  await sendShippedEmail(env, o.id, site);
-  return true;
-}
-async function sendShippedEmail(env, orderId, site) {
-  const claim = await env.DB.prepare('UPDATE orders SET shipped_email_at = ? WHERE id = ? AND shipped_email_at IS NULL').bind(nowIso(), orderId).run();
-  if (!claim.meta.changes) return;
-  const fresh = await loadOrder(env, 'id', orderId);
-  site = site || (env.SITE_URL || '').replace(/\/$/, '');
-  // "Track your package" opens the store's own order page, which shows the journey itself.
-  const link = site ? await customerLink(env, site, fresh.code) : null;
-  await notify(env, 'shipped', fresh, fresh.items, link ? { site, link, trackUrl: link } : {});
-}
-async function boardOrder(env, site, o) {
-  return {
-    id: o.id, code: o.code, status: o.status, created_at: o.created_at, paid_at: o.paid_at,
-    items: (o.items || []).filter((i) => !['refunded', 'canceled'].includes(i.status)).map((i) => ({ name: i.name, variation: i.variation_name && i.variation_name !== 'Regular' ? i.variation_name : null, qty: i.qty })),
-    ship_city: o.ship_city, ship_state: o.ship_state, service: ship.serviceLabel(o.ship_service), eta_date: o.eta_date || null,
-    label_status: o.label_status || null, has_label: !!o.label_url, label_error: o.label_error ? ship.plain(o.label_error) : null,
-    tracking_number: o.tracking_number || null, tracking_url: o.tracking_number && site ? await customerLink(env, site, o.code) : null,
-    usps_url: o.tracking_number ? trackUrl('usps', o.tracking_number) : null,
-    tracking_status: o.tracking_status || null, tracking_word: o.tracking_status ? TRACK_WORDS[o.tracking_status] || null : null,
-    tracking_detail: o.tracking_detail ? ship.plain(o.tracking_detail) : null,
-    shipped_at: o.shipped_at || null, delivered_at: o.delivered_at || null, dropped_off_at: o.dropped_off_at || null,
-    customer_first_name: String(o.name || '').trim().split(' ')[0] || '',
-  };
 }
 
 on('GET', '/orders/:code', async ({ env, params, url, request }) => {
   await limitOr429(env, request, 'orderview', 60, 60);
-  let o = await orderByToken(env, params.code, url.searchParams.get('t'));
+  const o = await orderByToken(env, params.code, url.searchParams.get('t'));
   const s = await getSettings(env);
-  if (o.tracker_id) { await maybeRefreshForCustomer(env, o, siteUrl(request, env)).catch(() => {}); o = await loadOrder(env, 'id', o.id); }
   return json({ order: {
     code: o.code, status: o.status, fulfillment: o.fulfillment, name: o.name, created_at: o.created_at, paid_at: o.paid_at,
     pay_at_pickup: o.payment_method === 'store', discount_cents: o.discount_cents, ready_text: o.fulfillment === 'pickup' ? s.pickup_ready_text : s.shipping_time_text, hold_days: Number(s.pickup_hold_days) || 3,
     // Reserve & pay at the store: held until this time. Paid pickups have no time limit.
     reserve_expires_at: o.payment_method === 'store' && !o.paid_at ? o.reserve_expires_at || null : null,
     subtotal_cents: o.subtotal_cents, shipping_cents: o.shipping_cents, tax_cents: o.tax_cents, tax_label: taxInfo(s).label, total_cents: o.total_cents, refunded_cents: o.refunded_cents,
-    tracking_carrier: null, tracking_number: o.tracking_number, tracking_url: null, // the page shows the journey itself (no outside sites)
-    tracking_status: o.tracking_status ? (TRACK_WORDS[o.tracking_status] || o.tracking_status) : null, tracking_code: o.tracking_status || null, tracking_detail: o.tracking_detail ? ship.plain(o.tracking_detail) : null,
+    eta_from: o.eta_from || null,
     packaged_at: o.packaged_at || null, shipped_at: o.shipped_at || null, delivered_at: o.delivered_at || null,
     eta_date: o.eta_date || null, eta_note: o.eta_note || null, card: o.card_last4 ? `${o.card_brand || 'Card'} ending ${o.card_last4}` : null,
     address: o.fulfillment === 'shipping' ? { street: o.ship_street, street2: o.ship_street2, city: o.ship_city, state: o.ship_state, zip: o.ship_zip } : null,
@@ -1152,12 +1017,6 @@ on('GET', '/admin/orders/:id', async ({ env, request, params }) => {
     const sugg = addBusinessDays(new Date(o.paid_at || o.created_at), est.days), soonest = addBusinessDays(storeToday(), 1);
     o.suggested = { days: est.days, date: sugg < soonest ? soonest : sugg, source: est.source, samples: est.samples };
   }
-  o.tracking_url = o.tracking_number ? trackUrl(o.tracking_carrier || 'usps', o.tracking_number) : null;
-  o.tracking_word = o.tracking_status ? TRACK_WORDS[o.tracking_status] || o.tracking_status : null;
-  o.carriers = CARRIERS.map((c) => ({ id: c.id, name: c.name }));
-  o.shipping_connected = ship.carrierOn(env);
-  // Labels are opened through the store's own address (/admin/orders/:id/label), never the provider's link.
-  o.has_label = !!o.label_url; o.label_service = ship.serviceLabel(o.ship_service); delete o.label_url; delete o.label_pdf_url;
   return json({ order: o });
 });
 // Move an order to its next status. The admin and BDT share these rules, the order log line and the customer emails.
@@ -1170,30 +1029,25 @@ async function changeOrderStatus(env, request, o, b, actor) {
   if (to === 'completed' && o.payment_method === 'store' && !o.paid_at) fail(400, 'This order is not paid yet. Use "Paid & picked up" when the customer pays at the counter.');
   if (o.items.some((i) => i.status === 'awaiting_approval' || i.status === 'unavailable') && ['ready_for_pickup', 'shipped', 'completed'].includes(to)) fail(400, 'Resolve the unavailable item first (substitute or refund).');
   const site0 = siteUrl(request, env);
-  // A delivery order with a label: "Shipped" works like handing the package to USPS (tracking is already set).
-  if (to === 'shipped' && o.label_status === 'ready' && o.tracking_number) {
-    const now = nowIso();
-    await env.DB.prepare('UPDATE orders SET dropped_off_at = COALESCE(dropped_off_at, ?) WHERE id = ?').bind(now, o.id).run();
-    await markShipped(env, o, actor, site0);
-    return to;
-  }
-  const carrierRaw = str(b.carrier, 40), tracking = (str(b.tracking, 60) || '').replace(/\s+/g, '') || null;
-  const carrier = carrierOf(carrierRaw)?.id || carrierRaw || null;
+  // "Sent": the store gives the customer an estimated delivery period (from – to).
   const eta = to === 'shipped' ? (b.eta_date ? etaDate(b.eta_date) : o.eta_date) : null, etaNote = to === 'shipped' ? (str(b.eta_note, 200) || null) : null;
+  const etaFrom = to === 'shipped' && b.eta_from ? etaDate(b.eta_from) : null;
+  if (etaFrom && eta && etaFrom > eta) fail(400, 'The first delivery day must be before the last one.');
   if (to === 'shipped' && !eta) fail(400, 'Give the customer a delivery estimate first.');
-  await env.DB.prepare('UPDATE orders SET status = ?, tracking_carrier = COALESCE(?, tracking_carrier), tracking_number = COALESCE(?, tracking_number), eta_date = COALESCE(?, eta_date), eta_note = COALESCE(?, eta_note), updated_at = ? WHERE id = ?').bind(to, carrier, tracking, eta, etaNote, nowIso(), o.id).run();
-  await event(env, o.id, actor, 'status', `${o.status} → ${to}${eta ? ' · arriving ' + eta : ''}${tracking ? ' (' + (carrier || '') + ' ' + tracking + ')' : ''}`);
+  await env.DB.prepare('UPDATE orders SET status = ?, eta_date = COALESCE(?, eta_date), eta_note = COALESCE(?, eta_note), updated_at = ? WHERE id = ?').bind(to, eta, etaNote, nowIso(), o.id).run();
+  await event(env, o.id, actor, 'status', `${o.status} → ${to}${eta ? ' · arriving ' + (etaFrom ? etaFrom + ' to ' : '') + eta : ''}`);
   const now2 = nowIso();
   if (to === 'processing') await env.DB.prepare('UPDATE orders SET packaged_at = COALESCE(packaged_at, ?) WHERE id = ?').bind(now2, o.id).run();
-  if (to === 'shipped') await env.DB.prepare("UPDATE orders SET shipped_at = COALESCE(shipped_at, ?), tracking_status = COALESCE(tracking_status, 'UNKNOWN') WHERE id = ?").bind(now2, o.id).run();
+  if (to === 'shipped') await env.DB.prepare('UPDATE orders SET shipped_at = COALESCE(shipped_at, ?) WHERE id = ?').bind(now2, o.id).run();
   if (to === 'completed' && o.fulfillment === 'shipping') await env.DB.prepare('UPDATE orders SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?').bind(now2, o.id).run();
-  if (to === 'shipped' && tracking) await startTracking(env, o.id, o.code, carrier, tracking);
+  if (to === 'shipped') await env.DB.prepare('UPDATE orders SET eta_from = ? WHERE id = ?').bind(etaFrom, o.id).run();
   const fresh = await loadOrder(env, 'id', o.id), site = site0;
+  if (to === 'processing' && o.fulfillment === 'shipping') await notify(env, 'packing', fresh, fresh.items, { link: await customerLink(env, site, o.code) });
   if (to === 'ready_for_pickup') await notify(env, 'ready_for_pickup', fresh, fresh.items, { link: await customerLink(env, site, o.code) });
   if (to === 'shipped') {
     await env.DB.prepare('UPDATE orders SET shipped_email_at = COALESCE(shipped_email_at, ?) WHERE id = ?').bind(now2, o.id).run();
-    const link = await customerLink(env, site, o.code);
-    await notify(env, 'shipped', fresh, fresh.items, { link, trackUrl: link });
+    fresh.eta_from = etaFrom;
+    await notify(env, 'shipped', fresh, fresh.items, { link: await customerLink(env, site, o.code) });
   }
   if (to === 'completed' && o.fulfillment === 'shipping') await notify(env, 'delivered', fresh, fresh.items, { link: await customerLink(env, site, o.code) });
   return to;
@@ -1210,11 +1064,12 @@ on('POST', '/admin/orders/:id/eta', async ({ env, request, params }) => {
   const o = await loadOrder(env, 'id', int(params.id, 1)); if (!o) fail(404, 'Order not found');
   if (o.fulfillment !== 'shipping' || !['paid', 'processing', 'awaiting_approval', 'shipped'].includes(o.status)) fail(400, 'You can set the delivery date only on an open delivery order.');
   const eta = etaDate(b.eta_date), note = str(b.eta_note, 200) || null;
-  const carrier = str(b.carrier, 40) || null, tracking = str(b.tracking, 60) || null;
-  // Learning: how many business days this estimate is from the order day (used for future orders nearby).
+  const from = b.eta_from ? etaDate(b.eta_from) : null;
+  if (from && from > eta) fail(400, 'The first delivery day must be before the last one.');
+  // Learning: how many business days this estimate is from the order day (pre-fills future orders nearby).
   const days = Math.min(60, businessDaysBetween(o.paid_at || o.created_at, eta));
-  await env.DB.prepare('UPDATE orders SET eta_date = ?, eta_note = ?, eta_days = ?, eta_set_at = ?, tracking_carrier = COALESCE(?, tracking_carrier), tracking_number = COALESCE(?, tracking_number), updated_at = ? WHERE id = ?').bind(eta, note, days, nowIso(), carrier, tracking, nowIso(), o.id).run();
-  await event(env, o.id, me.email, 'eta', `Delivery date ${o.eta_date || '(none)'} → ${eta}`);
+  await env.DB.prepare('UPDATE orders SET eta_from = ?, eta_date = ?, eta_note = ?, eta_days = ?, eta_set_at = ?, updated_at = ? WHERE id = ?').bind(from, eta, note, days, nowIso(), nowIso(), o.id).run();
+  await event(env, o.id, me.email, 'eta', `Delivery ${o.eta_date || '(none)'} → ${from ? from + ' to ' : ''}${eta}`);
   const fresh = await loadOrder(env, 'id', o.id);
   const sent = b.notify === false ? 'skipped' : await notify(env, 'delivery_update', fresh, fresh.items, { link: await customerLink(env, siteUrl(request, env), o.code) });
   return json({ ok: true, email: sent });
@@ -1345,7 +1200,7 @@ on('POST', '/admin/substitutions/:id/withdraw', async ({ env, request, params })
 on('POST', '/admin/orders/:id/resend', async ({ env, request, params }) => {
   await requireStaff(env, request, 'orders'); const b = await readJson(request);
   const o = await loadOrder(env, 'id', int(params.id, 1)); if (!o) fail(404, 'Order not found');
-  const kind = ['customer_confirmation', 'ready_for_pickup', 'shipped', 'delivery_update'].includes(b.kind) ? b.kind : 'customer_confirmation';
+  const kind = ['customer_confirmation', 'packing', 'ready_for_pickup', 'shipped', 'delivery_update'].includes(b.kind) ? b.kind : 'customer_confirmation';
   return json({ status: await notify(env, kind, o, o.items, { link: await customerLink(env, siteUrl(request, env), o.code) }) });
 });
 
@@ -1528,253 +1383,21 @@ on('DELETE', '/admin/categories/:id', async ({ env, request, params }) => {
 });
 
 // ======================================================================
-// ADMIN — Shipping: labels, packing slips, USPS pickup, drop-off sheet, package tracking
-// ======================================================================
-async function startTracking(env, orderId, code, carrier, number) {
-  if (!ship.carrierOn(env) || !carrier || !number) return;
-  const has = await env.DB.prepare('SELECT tracker_id FROM orders WHERE id = ?').bind(orderId).first();
-  if (has?.tracker_id) return; // a label bought here is already tracked
-  try {
-    const t = await ship.createTracker(env, number, carrierOf(carrier)?.name || carrier);
-    await env.DB.prepare('UPDATE orders SET tracker_id = ? WHERE id = ?').bind(t.id, orderId).run();
-    await saveTrack(env, orderId, t);
-  } catch (e) { await log(env, 'warn', 'Package tracking could not start', { code, e: String(e) }); }
-}
-async function saveTrack(env, orderId, t, site) {
-  const sum = ship.trackerSummary(t);
-  await env.DB.prepare('UPDATE orders SET tracking_status = ?, tracking_detail = ?, tracking_checked_at = ?, eta_date = COALESCE(?, eta_date) WHERE id = ?')
-    .bind(sum.status, ship.plain(sum.detail) || null, nowIso(), sum.eta, orderId).run();
-  // First scan on the way: a labelled package counts as shipped even if nobody tapped "Handed to USPS".
-  if (['TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED', 'AVAILABLE_FOR_PICKUP'].includes(sum.status)) {
-    const o0 = await loadOrder(env, 'id', orderId);
-    if (o0 && o0.label_status === 'ready' && ['paid', 'processing', 'awaiting_approval'].includes(o0.status)) {
-      try { await markShipped(env, o0, 'carrier', site); }
-      catch (e) { await log(env, 'warn', 'Could not mark a scanned package as shipped', { code: o0.code, error: String(e && e.message || e) }); }
-    }
-  }
-  if (sum.status === 'DELIVERED') {
-    const o = await loadOrder(env, 'id', orderId);
-    if (o && o.status === 'shipped') {
-      const now = nowIso();
-      await env.DB.prepare("UPDATE orders SET status = 'completed', delivered_at = ?, updated_at = ? WHERE id = ?").bind(now, now, orderId).run();
-      await event(env, orderId, 'carrier', 'status', 'shipped → completed (delivered, carrier scan)');
-      const fresh = await loadOrder(env, 'id', orderId);
-      site = site || (env.SITE_URL || '').replace(/\/$/, '');
-      await notify(env, 'delivered', fresh, fresh.items, site ? { site, link: await customerLink(env, site, fresh.code) } : {});
-    }
-  }
-  return sum;
-}
-async function refreshTrack(env, o, site) {
-  if (!ship.carrierOn(env) || !o.tracker_id) return null;
-  try { return await saveTrack(env, o.id, await ship.getTracker(env, o.tracker_id), site); }
-  catch (e) { await log(env, 'warn', 'Package tracking refresh failed', { code: o.code, e: String(e) }); return null; }
-}
-on('POST', '/admin/orders/:id/track', async ({ env, request, params }) => {
-  await requireStaff(env, request, 'orders');
-  const o = await loadOrder(env, 'id', int(params.id, 1)); if (!o) fail(404, 'Order not found');
-  if (!ship.carrierOn(env)) fail(400, 'Live tracking turns on once shipping is connected.');
-  const sum = await refreshTrack(env, o, siteUrl(request, env));
-  if (!sum) fail(502, "The carrier didn't answer. Try again in a few minutes.");
-  return json({ ok: true, tracking: { ...sum, word: TRACK_WORDS[sum.status] || sum.status } });
-});
-// Refreshes packages not checked in the last 30 minutes (a few at a time), while the Shipping page is open.
-on('POST', '/admin/tracking/refresh', async ({ env, request }) => {
-  await requireStaff(env, request, 'orders');
-  if (!ship.carrierOn(env)) return json({ ok: false });
-  const cut = new Date(Date.now() - 30 * 60e3).toISOString();
-  const rows = (await env.DB.prepare("SELECT id FROM orders WHERE (status = 'shipped' OR (label_status = 'ready' AND status IN ('paid','processing','awaiting_approval'))) AND tracker_id IS NOT NULL AND (tracking_checked_at IS NULL OR tracking_checked_at < ?) ORDER BY tracking_checked_at LIMIT 8").bind(cut).all()).results;
-  const site = siteUrl(request, env);
-  for (const r of rows) await refreshTrack(env, await loadOrder(env, 'id', r.id), site);
-  return json({ ok: true, checked: rows.length });
-});
-
-async function loadOrders(env, sql, ...binds) {
-  const rows = (await env.DB.prepare(sql).bind(...binds).all()).results;
-  return (await Promise.all(rows.map((r) => loadOrder(env, 'id', r.id)))).filter(Boolean);
-}
-function pickupInfo(s) {
-  let p = null; try { p = JSON.parse(s.last_pickup || 'null'); } catch { p = null; }
-  if (!p || !p.date || p.date < storeDay(new Date().toISOString())) return null;
-  return { date: p.date, confirmation: p.confirmation || null, by: p.by || null };
-}
-on('GET', '/admin/shipping/board', async ({ env, request }) => {
-  await requireStaff(env, request, 'orders');
-  const site = siteUrl(request, env);
-  const since14 = new Date(Date.now() - 14 * 864e5).toISOString();
-  const [toPack, inTransit, delivered, problems] = await Promise.all([
-    loadOrders(env, `SELECT id FROM orders WHERE fulfillment = 'shipping' AND status IN ${OPEN_FOR_LABEL} AND dropped_off_at IS NULL ORDER BY paid_at, id LIMIT 100`),
-    loadOrders(env, "SELECT id FROM orders WHERE fulfillment = 'shipping' AND (status = 'shipped' OR (dropped_off_at IS NOT NULL AND status IN ('paid','processing','awaiting_approval'))) ORDER BY shipped_at DESC, id DESC LIMIT 100"),
-    loadOrders(env, "SELECT id FROM orders WHERE fulfillment = 'shipping' AND status = 'completed' AND delivered_at >= ? ORDER BY delivered_at DESC LIMIT 100", since14),
-    loadOrders(env, "SELECT id FROM orders WHERE fulfillment = 'shipping' AND status NOT IN ('canceled','refunded','expired','pending_payment','payment_failed') AND (label_status = 'failed' OR tracking_status IN ('FAILURE','RETURNED')) ORDER BY updated_at DESC LIMIT 50"),
-  ]);
-  const shape = (list) => Promise.all(list.map((o) => boardOrder(env, site, o)));
-  const board = { toPack: await shape(toPack), inTransit: await shape(inTransit), delivered: await shape(delivered), problems: await shape(problems) };
-  const today = storeDay(new Date().toISOString());
-  board.counts = { toPack: board.toPack.length, readyToShip: board.toPack.filter((o) => o.label_status === 'ready').length, inTransit: board.inTransit.length,
-    deliveredToday: board.delivered.filter((o) => storeDay(o.delivered_at) === today).length, problems: board.problems.length };
-  board.pickup = pickupInfo(await getSettings(env));
-  return json(board);
-});
-on('GET', '/admin/shipping/status', async ({ env, request }) => {
-  await requireStaff(env, request, 'orders');
-  const s = await getSettings(env);
-  return json({ connected: ship.carrierOn(env), mode: ship.carrierMode(env), emailReady: !!(env.RESEND_API_KEY && env.EMAIL_FROM), feeReady: s.sq_fee_ok === '1',
-    printReady: !!(env.PRINTNODE_API_KEY && Number(s.printnode_printer_id)), shipFromSet: ship.shipFromSet(s), autoLabels: s.label_auto !== 'off', autoPickup: s.auto_pickup !== 'off',
-    labelFormat: s.label_format === 'letter' ? 'letter' : '4x6', pickup: pickupInfo(s) });
-});
-// The label is streamed from the store's own address; the browser never sees the provider's link.
-on('GET', '/admin/orders/:id/label', async ({ env, request, params, url }) => {
-  await requireStaff(env, request, 'orders');
-  const o = await env.DB.prepare('SELECT code, label_url, label_pdf_url FROM orders WHERE id = ?').bind(int(params.id, 1) || 0).first();
-  const src = url.searchParams.get('format') === 'png' ? o?.label_url : (o?.label_pdf_url || o?.label_url);
-  if (!src) return json({ error: 'This order has no shipping label yet.' }, 404);
-  let d; try { d = await ship.fetchDocument(src); } catch { fail(502, 'The label could not be loaded. Try again in a minute.'); }
-  const type = /pdf/i.test(d.type) ? 'application/pdf' : /png/i.test(d.type) ? 'image/png' : 'application/octet-stream';
-  return new Response(d.body, { headers: { 'Content-Type': type, 'Content-Disposition': `inline; filename="label-${o.code}.${type === 'image/png' ? 'png' : 'pdf'}"`,
-    'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
-});
-const escH = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function slipHtml(s, o) {
-  const rows = o.items.filter((i) => !['refunded', 'canceled'].includes(i.status)).map((i) => `<tr><td class="q">${Number(i.qty) || 1}×</td><td>${escH(i.name)}${i.variation_name && i.variation_name !== 'Regular' ? ' — ' + escH(i.variation_name) : ''}</td></tr>`).join('');
-  return `<section class="slip"><h1>${escH(s.store_name || 'Ageless')}</h1><p class="code">Order <b>${escH(o.code)}</b></p>
-    <p>For ${escH(o.name)} · ${escH(o.ship_city)}, ${escH(o.ship_state)}</p><table>${rows}</table><p class="thanks">Thank you for shopping at Ageless!</p></section>`;
-}
-function printPage(s, title, body, autoPrint) {
-  const letter = s.label_format === 'letter';
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escH(title)}</title><style>
-@page { size: ${letter ? 'letter' : '4in 6in'}; margin: ${letter ? '0.5in' : '0'}; }
-body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #111; background: #fff; }
-.page { width: 4in; height: 6in; box-sizing: border-box; page-break-after: always; break-after: page; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-.page:last-child { page-break-after: auto; break-after: auto; }
-.page img { width: 4in; height: 6in; object-fit: contain; }
-.slip { width: 4in; height: 6in; box-sizing: border-box; padding: 0.3in; }
-.slip h1 { font-size: 18px; margin: 0 0 6px; letter-spacing: .08em; } .slip .code { font-size: 15px; margin: 0 0 6px; } .slip p { margin: 0 0 8px; font-size: 13px; }
-.slip table { width: 100%; border-collapse: collapse; font-size: 14px; } .slip td { padding: 5px 0; border-bottom: 1px solid #ddd; vertical-align: top; } .slip .q { width: 40px; font-weight: bold; }
-.slip .thanks { margin-top: 14px; }
-@media screen { body { background: #eee; padding: 12px; } .page { background: #fff; margin: 0 auto 12px; box-shadow: 0 1px 4px rgba(0,0,0,.2); } }
-</style></head><body>${body}${autoPrint ? '<script>window.addEventListener("load", () => setTimeout(() => window.print(), 400));</script>' : ''}</body></html>`;
-  return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store',
-    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" } });
-}
-on('GET', '/admin/orders/:id/packing-slip', async ({ env, request, params, url }) => {
-  await requireStaff(env, request, 'orders');
-  const o = await loadOrder(env, 'id', int(params.id, 1) || 0); if (!o) fail(404, 'Order not found');
-  const s = await getSettings(env);
-  return printPage(s, `Packing slip ${o.code}`, `<div class="page">${slipHtml(s, o)}</div>`, url.searchParams.get('print') === '1');
-});
-// "Print all": every chosen label followed by its packing slip, on one page.
-on('GET', '/admin/shipping/print-batch', async ({ env, request, url }) => {
-  await requireStaff(env, request, 'orders');
-  const ids = String(url.searchParams.get('ids') || '').split(',').map((x) => int(x, 1)).filter(Boolean).slice(0, 50);
-  if (!ids.length) fail(400, 'Pick at least one order.');
-  const s = await getSettings(env);
-  const parts = [];
-  for (const id of ids) {
-    const o = await loadOrder(env, 'id', id); if (!o || o.fulfillment !== 'shipping') continue;
-    if (o.label_url) parts.push(`<div class="page"><img src="/api/admin/orders/${o.id}/label?format=png" alt="Shipping label for order ${escH(o.code)}"></div>`);
-    parts.push(`<div class="page">${slipHtml(s, o)}</div>`);
-  }
-  if (!parts.length) fail(404, 'None of those orders can be printed.');
-  return printPage(s, 'Labels and packing slips', parts.join(''), url.searchParams.get('print') !== '0');
-});
-on('POST', '/admin/orders/:id/label', async ({ env, request, params }) => {
-  const me = await requireStaff(env, request, 'orders');
-  const id = int(params.id, 1) || 0;
-  const r = await autoLabel(env, id, true);
-  if (!r.ok) fail(400, r.error || 'The label could not be made.');
-  await event(env, id, me.email, 'label', 'Label made from the admin');
-  return json({ order: await boardOrder(env, siteUrl(request, env), await loadOrder(env, 'id', id)) });
-});
-// Package handed to USPS (picked up at the store or dropped off): the order moves to Shipped and the customer gets the tracking email.
-on('POST', '/admin/orders/:id/dropped-off', async ({ env, request, params }) => {
-  const me = await requireStaff(env, request, 'orders');
-  const o = await loadOrder(env, 'id', int(params.id, 1) || 0); if (!o) fail(404, 'Order not found');
-  if (o.fulfillment !== 'shipping') fail(400, 'Only delivery orders can be handed to USPS.');
-  if (o.label_status !== 'ready') fail(400, 'This order has no shipping label yet.');
-  const now = nowIso();
-  await env.DB.prepare('UPDATE orders SET dropped_off_at = COALESCE(dropped_off_at, ?), updated_at = ? WHERE id = ?').bind(now, now, o.id).run();
-  await event(env, o.id, me.email, 'dropped_off', 'Package handed to USPS');
-  if (['paid', 'processing', 'awaiting_approval'].includes(o.status)) await markShipped(env, o, me.email, siteUrl(request, env));
-  return json({ order: await boardOrder(env, siteUrl(request, env), await loadOrder(env, 'id', o.id)) });
-});
-// USPS pickup at the store (normally booked automatically with the first label of the day).
-on('POST', '/admin/shipping/pickup', async ({ env, request }) => {
-  const me = await requireStaff(env, request, 'orders'); const b = await readJson(request).catch(() => ({}));
-  const s = await getSettings(env);
-  if (!ship.carrierReady(env, s)) fail(400, 'Shipping is not connected yet.');
-  const rows = (await env.DB.prepare(`SELECT id, ship_shipment_id FROM orders WHERE fulfillment = 'shipping' AND label_status = 'ready' AND dropped_off_at IS NULL AND status IN ${OPEN_FOR_LABEL} AND ship_shipment_id IS NOT NULL ORDER BY id`).all()).results;
-  if (!rows.length) fail(400, 'There are no labelled packages waiting for pickup.');
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(str(b?.date, 10)) ? str(b.date, 10) : nextPickupDay();
-  let p; try { p = await ship.schedulePickup(env, s, rows[0].ship_shipment_id, date, rows.length); } catch (e) { fail(502, 'Pickup could not be scheduled: ' + ship.plain(e && e.message)); }
-  await setSetting(env, 'last_pickup', JSON.stringify({ ...p, date, count: rows.length, by: me.email, at: nowIso() }));
-  for (const r of rows) await event(env, r.id, me.email, 'pickup', `USPS pickup scheduled for ${date} (${p.confirmation})`);
-  return json({ ok: true, confirmation: p.confirmation, date, window: `${prettyDate(date)}, during store hours`, count: rows.length });
-});
-// Drop-off sheet: one barcode USPS scans for every labelled package at once.
-on('POST', '/admin/shipping/scan-form', async ({ env, request }) => {
-  const me = await requireStaff(env, request, 'orders');
-  if (!ship.carrierOn(env)) fail(400, 'Shipping is not connected yet.');
-  const rows = (await env.DB.prepare("SELECT id, ship_shipment_id FROM orders WHERE fulfillment = 'shipping' AND label_status = 'ready' AND scan_form_id IS NULL AND ship_shipment_id IS NOT NULL AND status IN ('paid','processing','awaiting_approval','shipped') ORDER BY id LIMIT 100").all()).results;
-  if (!rows.length) fail(400, 'Every labelled package is already on a drop-off sheet.');
-  let f; try { f = await ship.createDropOffSheet(env, rows.map((r) => r.ship_shipment_id)); } catch (e) { fail(502, 'The drop-off sheet could not be made: ' + ship.plain(e && e.message)); }
-  await env.DB.prepare('INSERT INTO scan_forms (id, url, order_ids, created_by, created_at) VALUES (?, ?, ?, ?, ?)').bind(f.id, f.url, rows.map((r) => r.id).join(','), me.email, nowIso()).run();
-  await env.DB.batch(rows.map((r) => env.DB.prepare('UPDATE orders SET scan_form_id = ? WHERE id = ?').bind(f.id, r.id)));
-  return json({ ok: true, url: `/api/admin/shipping/scan-form/${encodeURIComponent(f.id)}`, count: rows.length });
-});
-on('GET', '/admin/shipping/scan-form/:id', async ({ env, request, params }) => {
-  await requireStaff(env, request, 'orders');
-  const f = await env.DB.prepare('SELECT id, url FROM scan_forms WHERE id = ?').bind(decodeURIComponent(params.id)).first();
-  if (!f) return json({ error: 'Drop-off sheet not found.' }, 404);
-  let d; try { d = await ship.fetchDocument(f.url); } catch { fail(502, 'The drop-off sheet could not be loaded. Try again in a minute.'); }
-  return new Response(d.body, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="drop-off-sheet.pdf"', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
-});
-// Package updates (signed). Labels bought through BDT's shared shipping arrive from BDT, signed with this site's BDT secret.
-// The status is re-read from the provider before anything changes.
-on('POST', '/carrier/webhook', async ({ env, request, waitUntil }) => {
-  const raw = await request.text();
-  const fromProvider = await ship.verifyWebhook(env, raw, request.headers.get('x-hmac-signature'));
-  const fromBdt = !fromProvider && await bdt.verifyFromBdt(env, request.headers, raw).catch(() => false);
-  if (!fromProvider && !fromBdt) return new Response('Invalid signature', { status: 403 });
-  let evt; try { evt = JSON.parse(raw); } catch { return new Response('Bad JSON', { status: 400 }); }
-  if (evt.id) {
-    const ins = await env.DB.prepare('INSERT OR IGNORE INTO webhook_events (event_id, type, received_at) VALUES (?, ?, ?)').bind('carrier:' + evt.id, String(evt.description || ''), nowIso()).run().catch(() => ({ meta: { changes: 1 } }));
-    if (!ins.meta.changes) return json({ ok: true });
-  }
-  const t = evt.result;
-  if (!/^tracker\./.test(String(evt.description || '')) || !t?.id) return json({ ok: true });
-  const site = siteUrl(request, env);
-  const job = (async () => {
-    const o = await env.DB.prepare('SELECT id FROM orders WHERE tracker_id = ? OR (tracking_number = ? AND tracking_number IS NOT NULL) ORDER BY (tracker_id = ?) DESC, id DESC LIMIT 1').bind(t.id, String(t.tracking_code || ''), t.id).first();
-    if (o) await saveTrack(env, o.id, await ship.getTracker(env, t.id), site);
-  })().catch((e) => log(env, 'error', 'Package tracking update failed', { e: String(e) }));
-  waitUntil ? waitUntil(job) : await job;
-  return json({ ok: true });
-});
-// The customer's order page refreshes a moving package at most every 30 minutes.
-async function maybeRefreshForCustomer(env, o, site) {
-  if (!o.tracker_id || !['shipped', 'paid', 'processing', 'awaiting_approval'].includes(o.status)) return;
-  if (o.tracking_checked_at && Date.now() - Date.parse(o.tracking_checked_at) < 30 * 60e3) return;
-  await refreshTrack(env, o, site);
-}
-
-// ======================================================================
 // ADMIN — settings & Square
 // ======================================================================
 const EDITABLE = ['shipping_enabled', 'pickup_enabled', 'shipping_mode', 'shipping_flat_cents', 'shipping_free_over_cents', 'shipping_tiers', 'shipping_note', 'pickup_instructions', 'store_email', 'store_phone', 'hold_minutes',
   'pay_in_store_enabled', 'pickup_ready_text', 'shipping_time_text', 'delivery_days', 'pickup_hold_days', 'site_announcement', 'marquee_items', 'store_address', 'store_hours',
   'sale_enabled', 'sale_percent', 'sale_category_id', 'sale_label', 'sale_ends', 'bestsellers_enabled',
-  'reserve_hold_hours', 'item_weight_grams', 'packaging_weight_grams', 'parcel_in', 'label_auto', 'label_format', 'auto_pickup', 'carrier_pickup_note',
-  'ship_from_name', 'ship_from_street1', 'ship_from_street2', 'ship_from_city', 'ship_from_state', 'ship_from_zip', 'ship_from_phone'];
+  'reserve_hold_hours'];
 on('GET', '/admin/settings', async ({ env, request }) => {
   await requireStaff(env, request, 'settings');
   const s = await getSettings(env);
   const cats = (await env.DB.prepare('SELECT id, name FROM categories ORDER BY sort, name').all()).results;
   return json({ settings: Object.fromEntries(EDITABLE.map((k) => [k, s[k] ?? ''])), categories: cats, saleActive: saleInfo(s),
     square: { appConfigured: sq.appConfigured(env), connected: await sq.isConnected(env), env: sq.squareEnv(env), locationId: s.sq_location_id || null, locationName: s.sq_location_name || null,
-      locations: s.sq_locations ? JSON.parse(s.sq_locations) : [], connectedAt: s.sq_connected_at || null, feeReady: s.sq_fee_ok === '1', webhookSecretSet: !!env.SQUARE_WEBHOOK_SIGNATURE_KEY, webhookUrl: `${siteUrl(request, env)}/api/square/webhook` },
+      locations: s.sq_locations ? JSON.parse(s.sq_locations) : [], connectedAt: s.sq_connected_at || null, webhookSecretSet: !!env.SQUARE_WEBHOOK_SIGNATURE_KEY, webhookUrl: `${siteUrl(request, env)}/api/square/webhook` },
     email: { configured: !!(env.RESEND_API_KEY && env.EMAIL_FROM), from: env.EMAIL_FROM || null },
-    shipping: { connected: ship.carrierOn(env), mode: ship.carrierMode(env), shipFromSet: ship.shipFromSet(s), tax: taxInfo(s) } });
+    shipping: { tax: taxInfo(s) } });
 });
 // Validate and save editable store settings (admin Settings page and BDT commands use the same checks).
 async function saveEditable(env, b) {
@@ -1787,15 +1410,6 @@ async function saveEditable(env, b) {
     else if (k === 'store_email') { v = str(v, 120); if (v && !isEmail(v)) fail(400, 'Store email is not valid.'); }
     else if (k === 'hold_minutes') v = String(int(v, 5, 30) || 10);
     else if (k === 'reserve_hold_hours') v = String(int(v, 1, 168) || 48);
-    else if (k === 'item_weight_grams') v = String(int(v, 1, 30000) || 200);
-    else if (k === 'packaging_weight_grams') v = String(int(v, 0, 5000) ?? 60);
-    else if (k === 'parcel_in') { v = str(v, 30).toLowerCase().replace(/\s+/g, ''); if (!/^\d+(\.\d+)?x\d+(\.\d+)?x\d+(\.\d+)?$/.test(v)) fail(400, 'Box size must look like 10x8x4 (inches).'); }
-    else if (k === 'label_auto' || k === 'auto_pickup') v = v === 'off' || v === false ? 'off' : 'on';
-    else if (k === 'label_format') v = v === 'letter' ? 'letter' : '4x6';
-    else if (k === 'ship_from_state') { v = str(v, 2).toUpperCase(); if (v && !US_STATES.includes(v)) fail(400, 'Ship-from state must be a US state (2 letters).'); }
-    else if (k === 'ship_from_zip') { v = str(v, 10); if (v && !isZip(v)) fail(400, 'Ship-from ZIP code is not valid.'); }
-    else if (k === 'ship_from_phone') v = str(v, 20).replace(/[^\d]/g, '');
-    else if (k.startsWith('ship_from_') || k === 'carrier_pickup_note') v = str(v, 120);
     else if (k === 'pickup_hold_days') v = String(int(v, 1, 30) || 3);
     else if (k === 'marquee_items') { const a = (Array.isArray(v) ? v : String(v || '').split('\n')).map((x) => str(x, 60)).filter(Boolean).slice(0, 20); v = JSON.stringify(a); }
     else if (k === 'store_hours') { const a = (Array.isArray(v) ? v : []).map((r) => [str(r?.[0], 40), str(r?.[1], 40)]).filter((r) => r[0] && r[1]).slice(0, 10); v = JSON.stringify(a); }
@@ -1826,12 +1440,8 @@ on('POST', '/admin/square/location', async ({ env, request }) => {
 });
 on('GET', '/admin/square/connect', async ({ env, request }) => {
   const me = await requireStaff(env, request, 'settings');
-  // Natan connects Square. The developer may only refresh the permissions of the Square account already connected
-  // (e.g. the delivery-fee permission); the callback refuses any other Square account.
-  const s = await getSettings(env);
-  const devUpdate = me.kind === 'developer' && !!s.sq_merchant_id && await sq.isConnected(env);
-  if (me.kind !== 'main' && !devUpdate) fail(403, 'Only Natan can connect Square.');
-  return json({ url: await sq.authorizeUrl(env, `${siteUrl(request, env)}/api/square/callback`, me.kind !== 'main') });
+  if (me.kind !== 'main') fail(403, 'Only Natan can connect Square.');
+  return json({ url: await sq.authorizeUrl(env, `${siteUrl(request, env)}/api/square/callback`) });
 });
 on('POST', '/admin/square/disconnect', async ({ env, request }) => {
   const me = await requireStaff(env, request, 'settings');
