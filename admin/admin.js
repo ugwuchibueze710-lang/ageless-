@@ -402,7 +402,9 @@
     app.innerHTML = '<p class="muted center pad">Loading…</p>';
     var views = { home: viewHome, orders: parts[1] ? function () { viewOrder(parts[1]); } : viewOrders, products: parts[1] ? function () { viewProduct(parts[1]); } : viewProducts,
       stock: viewStock, categories: viewCategories, settings: viewSettings, staff: parts[1] ? function () { viewActivity(parts[1]); } : viewStaff, activity: function () { viewActivity(null); }, outbox: viewOutbox, more: viewMore, log: viewLog, it: viewIt, billing: viewBilling };
-    var need = { orders: 'orders', products: 'products', stock: 'stock', categories: 'products', settings: 'settings', staff: 'staff', activity: 'staff', outbox: 'orders', log: 'staff' }[v];
+    var need = { orders: 'orders', products: 'products', stock: 'stock', categories: 'products', settings: 'settings', staff: 'staff', activity: 'staff', outbox: 'orders' }[v];
+    // Logs (system log and staff activity) are for the developer only — not the owner or employees.
+    if ((v === 'log' || v === 'activity' || (v === 'staff' && parts[1])) && me.kind !== 'developer') { app.innerHTML = '<p class="alert">You don\'t have access to this page.</p>'; return; }
     if (need && !can(need)) { app.innerHTML = '<p class="alert">You don\'t have access to this page. Ask the owner if you need it.</p>'; return; }
     (views[v] || viewHome)();
   }
@@ -534,11 +536,11 @@
         'Square היא האפליקציה שאתה כבר משתמש בה כדי לקבל כסף בקופה. כשמחברים אותה, הכסף מהזמנות באתר נכנס <b>ישר לחשבון ה-Square שלך</b>, בדיוק כמו בקופה.') + '</p>' +
       li(steps1) + '<p><a class="btn primary" href="#/settings">' + L('Open Settings', 'פתח הגדרות') + '</a></p></div>' +
       '<div class="guide-step"><h3>' + L('Step 2: Let your workers in (like Kirill)', 'שלב 2: לתת לעובדים להיכנס (למשל קיריל)') + '</h3>' +
-      '<p>' + L('Each worker gets <b>their own login</b>. You choose what they are allowed to do, and you can see everything they do. Nobody can get in unless you send them a link.',
-        'כל עובד מקבל <b>כניסה משלו</b>. אתה בוחר מה מותר לו לעשות, ואתה יכול לראות כל מה שהוא עושה. אף אחד לא יכול להיכנס אם לא שלחת לו קישור.') + '</p>' +
+      '<p>' + L('Each worker gets <b>their own login</b>. You choose what they are allowed to do. Nobody can get in unless you send them a link.',
+        'כל עובד מקבל <b>כניסה משלו</b>. אתה בוחר מה מותר לו לעשות. אף אחד לא יכול להיכנס אם לא שלחת לו קישור.') + '</p>' +
       li(steps2) +
-      '<p class="small muted">' + L('To stop someone later: open <b>Staff</b> and tap <b>Disable</b> next to their name. To see what they did: tap <b>Activity</b>.',
-        'כדי לחסום מישהו בהמשך: פותחים <b>צוות</b> ולוחצים <b>השבתה</b> ליד השם שלו. כדי לראות מה הוא עשה: לוחצים <b>פעילות</b>.') + '</p>' +
+      '<p class="small muted">' + L('To stop someone later: open <b>Staff</b> and tap <b>Disable</b> next to their name.',
+        'כדי לחסום מישהו בהמשך: פותחים <b>צוות</b> ולוחצים <b>השבתה</b> ליד השם שלו.') + '</p>' +
       '<p><a class="btn primary" href="#/staff">' + L('Open Staff', 'פתח צוות') + '</a></p></div>' +
       '<p class="small">' + L('One more thing: the website only sells items that have a number in <a href="#/stock">Quantities</a>. Type how many of each item you have.',
         'עוד דבר אחד: האתר מוכר רק מוצרים שיש להם מספר ב<a href="#/stock">כמויות</a>. כותבים כמה יש מכל מוצר.') + '</p>' +
@@ -1185,7 +1187,7 @@
         '<p class="muted small">Email sending: ' + (r.email.configured ? '<span class="badge b-ok">on</span> from ' + esc(r.email.from) : '<span class="badge b-warn">not set up</span> — emails are saved in Emails so nothing is lost') + '</p>' +
         '<button class="btn primary big">Save settings</button></form>' +
         '<div class="card"><h2>My password</h2><form class="form" id="pw"><label>Current password<input name="current" type="password" autocomplete="current-password"></label><label>New password (10+ characters)<input name="password" type="password" minlength="10" autocomplete="new-password"></label><button class="btn">Change password</button></form></div>' +
-        (can('staff') ? '<p class="small"><a href="#/log">System log</a></p>' : '');
+        (me.kind === 'developer' ? '<p class="small"><a href="#/log">System log</a></p>' : '');
       var tb = $('#tb');
       function trow(t) { var tr = document.createElement('tr'); tr.innerHTML = '<td>From $<input name="tmin" inputmode="decimal" value="' + esc(dollars(t.min_cents)) + '"></td><td>pay $<input name="trate" inputmode="decimal" value="' + esc(dollars(t.rate_cents)) + '"></td><td><button type="button" class="btn small" data-rm>✕</button></td>'; tb.appendChild(tr); }
       (tiers.length ? tiers : [{ min_cents: 0, rate_cents: '' }]).forEach(trow);
@@ -1246,7 +1248,7 @@
       var r = res[0], inv = res[1].invites.filter(function (i) { return i.state === 'open'; });
       PL = r.permLabels || PL;
       app.innerHTML = '<div class="row between"><h1>Staff</h1><button class="btn primary" id="invBtn">+ Employee access</button></div>' +
-        '<p class="muted small">Create an invite link, choose what the person can do, and send it to them. They open it, type their name and a password, and they\'re in. You can see everything they do under Activity.</p>' +
+        '<p class="muted small">Create an invite link, choose what the person can do, and send it to them. They open it, type their name and a password, and they\'re in.</p>' +
         '<div class="list">' + r.staff.map(function (s) {
           var full = s.role === 'owner', isMain = s.kind === 'main', isDev = s.kind === 'developer';
           var label = isMain ? '<span class="badge b-ok">Store owner</span>' : isDev ? '<span class="badge">Developer (Israel)</span>' : full ? '<span class="badge b-ok">Full access</span>' : '<span class="badge">Employee</span>';
@@ -1256,11 +1258,11 @@
             (s.online ? ' <span class="badge b-ok">● Online now</span>' : '') + (s.active ? '' : ' <span class="badge b-bad">Disabled</span>') + '<br><span class="muted small">' + (isMain ? '' : esc(s.email) + ' · ') + 'last login ' + (s.last_login ? when(s.last_login) : 'never') + '</span>' +
             (s.last_action ? '<br><span class="muted small">Last action: ' + esc(s.last_action.split(' · ')[0]) + ' · ' + when(s.last_action.split(' · ')[1]) + '</span>' : '') + '</span></div>' +
             (full ? '' : '<div class="small muted" style="margin:6px 0">Can: ' + (s.perms.map(function (p) { return esc((PL[p] || p).split(',')[0]); }).join(' · ') || 'nothing yet') + '</div>') +
-            '<div class="row" style="margin-top:6px"><a class="btn small primary" href="#/staff/' + s.id + '">Activity</a>' + (s.id === me.id ? '<span class="muted small">(you)</span>' : isMain ? (me.kind === 'developer' ? '<button class="btn small primary" data-mainlink>Natan\'s setup link</button>' : '') :
+            '<div class="row" style="margin-top:6px">' + (me.kind === 'developer' ? '<a class="btn small primary" href="#/staff/' + s.id + '">Activity</a>' : '') + (s.id === me.id ? '<span class="muted small">(you)</span>' : isMain ? (me.kind === 'developer' ? '<button class="btn small primary" data-mainlink>Natan\'s setup link</button>' : '') :
               '<button class="btn small" data-perm-edit="' + s.id + '">Permissions</button><button class="btn small" data-act="' + s.id + '" data-to="' + (s.active ? 0 : 1) + '">' + (s.active ? 'Disable' : 'Enable') + '</button><button class="btn small" data-pw="' + s.id + '">Reset password</button>') + '</div></div>';
         }).join('') + '</div>' +
         '<div class="card" style="margin-top:14px"><h2>Open invite links</h2>' + (inv.length ? '<table class="simple">' + inv.map(function (i) { return '<tr><td>' + esc(i.name || i.email || 'Anyone with the link') + '<br><span class="muted small">' + (i.role === 'owner' ? 'Full access' : i.perms.length + ' permission(s)') + ' · expires ' + when(i.expires_at) + '</span></td><td class="right"><button class="btn small danger" data-cancel="' + i.id + '">Cancel</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">None.</p>') + '</div>' +
-        '<p><a href="#/activity" class="btn">See everyone\'s activity</a></p>';
+        (me.kind === 'developer' ? '<p><a href="#/activity" class="btn">See everyone\'s activity</a></p>' : '');
       $$('[data-mainlink]').forEach(function (b) { b.onclick = function () {
         act(b, api('/admin/main-setup-link', { method: 'POST' })).then(function (r) {
           var m = modal('<h2>Natan\'s setup link</h2><p class="notr">' + L('Send this link to Natan (text or WhatsApp). He opens it, makes his password once, and he\'s in. It works <b>one time</b> and stops working after <b>' + r.expires_days + ' days</b>. Making a new link cancels the old one. If he ever forgets his password, make a new link here.',
@@ -1385,7 +1387,8 @@
     if (can('products')) links.push(['#/categories', 'Categories']);
     if (can('orders')) links.push(['#/outbox', 'Emails']);
     if (can('settings')) links.push(['#/settings', 'Settings & Square']);
-    if (can('staff')) links.push(['#/staff', 'Staff & employee access'], ['#/activity', 'Staff activity']);
+    if (can('staff')) links.push(['#/staff', 'Staff & employee access']);
+    if (me.kind === 'developer') links.push(['#/activity', 'Staff activity']);
     if (billViewer()) links.push(['#/billing', 'Website bill (Black Daddy Tech)']);
     if (me.kind === 'developer') links.push(['#/it', 'IT (developer)'], ['#/log', 'System log']);
     if (me.role === 'owner') links.push(['#/home?guide=1', 'Welcome guide (Square + workers)']);

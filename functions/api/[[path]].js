@@ -756,13 +756,13 @@ on('POST', '/admin/password', async ({ env, request }) => {
 
 // ---------- staff (owner) ----------
 on('GET', '/admin/staff', async ({ env, request }) => {
-  await requireStaff(env, request, 'staff');
+  const me = await requireStaff(env, request, 'staff');
   const rows = (await env.DB.prepare(`SELECT s.id, s.email, s.name, s.role, s.perms, s.active, s.created_at, s.last_login, s.kind, (s.pass_hash LIKE 'pbkdf2$%') AS has_password,
       (SELECT MAX(last_seen) FROM sessions se WHERE se.staff_id = s.id AND se.expires_at > ?) AS last_seen,
       (SELECT action || ' · ' || at FROM staff_activity a WHERE a.staff_id = s.id ORDER BY a.id DESC LIMIT 1) AS last_action
     FROM staff s ORDER BY s.id`).bind(nowIso()).all()).results;
   const online = Date.now() - 5 * 60e3;
-  return json({ permLabels: PERMS, staff: rows.map((r) => ({ ...r, perms: permsOf(r), online: !!(r.last_seen && Date.parse(r.last_seen) > online) })) });
+  return json({ permLabels: PERMS, staff: rows.map((r) => ({ ...r, last_action: me.kind === 'developer' ? r.last_action : null, perms: permsOf(r), online: !!(r.last_seen && Date.parse(r.last_seen) > online) })) });
 });
 on('POST', '/admin/staff', async ({ env, request }) => {
   await requireStaff(env, request, 'staff'); const b = await readJson(request);
@@ -847,7 +847,7 @@ on('POST', '/admin/join/:token', async ({ env, request, params }) => {
   return json({ ok: true }, 200, { 'Set-Cookie': await createSession(env, st.id, request) });
 });
 on('GET', '/admin/activity', async ({ env, request, url }) => {
-  await requireStaff(env, request, 'staff');
+  await requireStaff(env, request, 'developer'); // logs are developer-only
   const qs = (k) => (url.searchParams.get(k) ? int(url.searchParams.get(k), 1) : null);
   const sid = qs('staff'), before = qs('before');
   const w = [], v = [];
