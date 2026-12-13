@@ -1,5 +1,5 @@
 // Ageless shop — live catalog from the admin, cinematic "fly into the cart" + restock,
-// product detail, cart capped at real stock, and Square checkout when the store has connected Square.
+// product detail, cart capped at real stock, and secure card checkout once online payments are connected.
 (function(){
   var grid=document.getElementById('grid'), chips=document.getElementById('chips'), qIn=document.getElementById('q'),
       cartBtn=document.getElementById('cartBtn'), countEl=document.getElementById('cartCount'),
@@ -272,7 +272,7 @@
     if(!pk.enabled&&sh.enabled) co.elements.method.value='shipping';
     if(pk.enabled&&!sh.enabled) co.elements.method.value='pickup';
     $('pickupNote').textContent=pk.enabled?[pk.instructions,pk.ready].filter(Boolean).join(' '):'';
-    $('shipNote').textContent=[sh.note||'Delivery anywhere in the United States by USPS.',sh.freeOverCents?'Free delivery over '+money(sh.freeOverCents)+'.':'','Enter your address to see the delivery price and arrival date.'].filter(Boolean).join(' ');
+    $('shipNote').textContent=[sh.note||'We deliver to your door anywhere in the United States.',sh.freeOverCents?'Free delivery over '+money(sh.freeOverCents)+'.':'','Enter your address to see the delivery price and arrival date.'].filter(Boolean).join(' ');
     toggleAddr();
   }
   function method(){ return co.elements.method.value; }
@@ -297,7 +297,7 @@
         $('coTotal').textContent=money(q.total_cents);
         if(ship_){
           var bits=[];
-          if(q.shipping_service) bits.push(q.shipping_service+' by USPS.');
+          if(q.shipping_service) bits.push(q.shipping_service+' to your door.');
           if(q.estimate&&q.shipping_cents!=null) bits.push('Estimated arrival: '+prettyDay(q.estimate.date)+'.');
           if(q.zip_ok===false) bits.push('That ZIP code doesn\'t look like it matches the state — please check it.');
           $('shipNote').textContent=bits.length?bits.join(' '):'Enter your address to see the delivery price and arrival date.';

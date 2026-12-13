@@ -159,7 +159,7 @@
       <label>Phone<input name="phone" type="tel" required autocomplete="tel" maxlength="30"></label>
       <fieldset class="seg" id="fulfil"><legend>How do you want it?</legend>
         <label id="optPickup"><input type="radio" name="method" value="pickup" checked> Pick up at the store <small>(free)</small></label>
-        <label id="optShip"><input type="radio" name="method" value="shipping"> Deliver to me <small>(USPS, US only)</small></label>
+        <label id="optShip"><input type="radio" name="method" value="shipping"> Deliver to my home <small>(anywhere in the US)</small></label>
       </fieldset>
       <p class="fine" id="pickupNote"></p>
       <fieldset class="seg" id="payWay"><legend>How do you want to pay?</legend>
@@ -191,7 +191,7 @@
       <div id="card-container"></div>
     </div>
     <button class="btn btn-neon wide" type="submit" id="placeOrder">Continue to payment</button>
-    <p class="fine" id="sqNote">Payments are processed securely by Square. Your card details never touch this website.</p>
+    <p class="fine secure-note" id="sqNote">🔒 <b>Secure checkout.</b> All transactions are secure and encrypted. Your card details are never stored on our website.</p>
     <p class="co-msg" id="coMsg" role="status" aria-live="polite"></p>
   </form>
 </aside>

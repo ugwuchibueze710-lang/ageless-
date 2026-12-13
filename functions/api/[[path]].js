@@ -630,7 +630,7 @@ on('GET', '/orders/:code', async ({ env, params, url, request }) => {
     // Reserve & pay at the store: held until this time. Paid pickups have no time limit.
     reserve_expires_at: o.payment_method === 'store' && !o.paid_at ? o.reserve_expires_at || null : null,
     subtotal_cents: o.subtotal_cents, shipping_cents: o.shipping_cents, tax_cents: o.tax_cents, tax_label: taxInfo(s).label, total_cents: o.total_cents, refunded_cents: o.refunded_cents,
-    tracking_carrier: o.tracking_number ? 'USPS' : null, tracking_number: o.tracking_number, tracking_url: o.tracking_number ? trackUrl(o.tracking_carrier || 'usps', o.tracking_number) : null,
+    tracking_carrier: null, tracking_number: o.tracking_number, tracking_url: null, // the page shows the journey itself (no outside sites)
     tracking_status: o.tracking_status ? (TRACK_WORDS[o.tracking_status] || o.tracking_status) : null, tracking_code: o.tracking_status || null, tracking_detail: o.tracking_detail ? ship.plain(o.tracking_detail) : null,
     packaged_at: o.packaged_at || null, shipped_at: o.shipped_at || null, delivered_at: o.delivered_at || null,
     eta_date: o.eta_date || null, eta_note: o.eta_note || null, card: o.card_last4 ? `${o.card_brand || 'Card'} ending ${o.card_last4}` : null,

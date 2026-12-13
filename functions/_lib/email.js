@@ -64,7 +64,7 @@ export async function notify(env, kind, o, items, extra = {}) {
     : `<p><b>When will it arrive?</b> ${s.shipping_time_text ? esc(s.shipping_time_text) + ' ' : ''}We'll email you the exact delivery day as soon as it ships.</p>`;
   const arrive = o && o.eta_date ? `<p style="font-size:18px;background:#f3eefc;padding:12px 14px;border-radius:10px">Arriving <b>${esc(prettyDate(o.eta_date))}</b></p>` : '';
   const etaNote = o && o.eta_note ? `<p>${esc(o.eta_note)}</p>` : '';
-  const track = o && (o.tracking_number || o.tracking_carrier) ? `<p>${o.tracking_carrier ? 'Carrier: <b>' + esc(o.tracking_carrier) + '</b>' : ''}${o.tracking_carrier && o.tracking_number ? ' · ' : ''}${o.tracking_number ? 'Tracking number: <b>' + esc(o.tracking_number) + '</b>' : ''}</p>` : '';
+  const track = o && o.tracking_number ? `<p>Tracking number: <b>${esc(o.tracking_number)}</b></p>` : '';
   const hours = s.store_hours ? (() => { try { const h = JSON.parse(s.store_hours); return Array.isArray(h) && h.length ? '<p style="color:#555"><b>Store hours</b><br>' + h.map((r) => esc((r.days || r[0] || '') + ': ' + (r.hours || r[1] || ''))).join('<br>') + '</p>' : ''; } catch { return ''; } })() : '';
   const link = extra.link ? `<p><a href="${esc(extra.link)}" style="background:#14101c;color:#fff;padding:10px 18px;border-radius:20px;text-decoration:none">${esc(extra.linkText || 'View your order')}</a></p>` : '';
   const fulfil = !o ? '' : o.fulfillment === 'pickup'
@@ -84,7 +84,7 @@ export async function notify(env, kind, o, items, extra = {}) {
       ${extra.trackUrl ? btn(extra.trackUrl, 'Track your package') : ''}</div>` : '';
   const M = {
     store_new_order: [s.store_email, `New ${o.fulfillment === 'pickup' ? 'PICKUP' : 'DELIVERY'} order ${o.code} — ${money(o.total_cents)}${unpaid ? ' — PAY AT PICKUP' : ' — PAID'}`,
-      shell(`New order ${o.code}`, `${unpaid ? '<p style="background:#fff3cd;padding:8px 12px;border-radius:8px"><b>Not paid yet</b> — the customer pays when they pick up. Pull the items and keep them aside.</p>' : ''}<p>${esc(o.name)} · ${esc(o.phone)} · ${esc(o.email)}</p>${items_(items)}${totals(o)}${fulfil}${o.notes ? '<p>Note: ' + esc(o.notes) + '</p>' : ''}${o.fulfillment === 'shipping' ? '<p><b>Next step:</b> open <b>Shipping</b> in the admin, print the label and the packing slip, pack it and stick the label on. USPS picks it up at the store.</p>' : ''}${link}`)],
+      shell(`New order ${o.code}`, `${unpaid ? '<p style="background:#fff3cd;padding:8px 12px;border-radius:8px"><b>Not paid yet</b> — the customer pays when they pick up. Pull the items and keep them aside.</p>' : ''}<p>${esc(o.name)} · ${esc(o.phone)} · ${esc(o.email)}</p>${items_(items)}${totals(o)}${fulfil}${o.notes ? '<p>Note: ' + esc(o.notes) + '</p>' : ''}${o.fulfillment === 'shipping' ? '<p><b>Next step:</b> open <b>Shipping</b> in the admin, print the label and the packing slip, pack it and stick the label on. The mail carrier picks it up at the store.</p>' : ''}${link}`)],
     customer_confirmation: unpaid
       ? [o.email, `Your Ageless pickup order ${o.code} is reserved`,
         shell('Your order is reserved!', `<p>Thanks, ${first}! Order <b>${o.code}</b> is set aside for you. <b>You pay when you pick it up</b> — cash or card at the counter.</p>${holdLine}${items_(items)}${totals(o)}${eta}${fulfil}${link}`)]

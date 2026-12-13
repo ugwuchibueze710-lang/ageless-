@@ -3,7 +3,7 @@
   function prettyDay(d){ var t=new Date(d+'T12:00:00Z'); if(isNaN(t)) return d; var L=document.documentElement.lang||'en'; try{ return t.toLocaleDateString(L,{weekday:'long',month:'long',day:'numeric',timeZone:'UTC'}); }catch(e){ return t.toDateString(); } }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(x){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x];}); }
   function when(iso){ try{ return new Date(iso).toLocaleString(document.documentElement.lang||'en',{weekday:'long',month:'long',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Chicago'}); }catch(e){ return iso; } }
-  // Delivery journey: Received → Packed → Shipped → Out for delivery → Delivered (from the USPS scans).
+  // Delivery journey: Received → Label made → Shipped → Out for delivery → Delivered (from the carrier's scans).
   function journey(o){
     var steps=['Received','Label made','Shipped','Out for delivery','Delivered'], n=0, c=o.tracking_code;
     if(o.status==='completed'||c==='DELIVERED') n=4; else if(c==='OUT_FOR_DELIVERY') n=3;
@@ -37,7 +37,7 @@
         (o.status==='awaiting_approval'?'<p class="mut" style="margin-top:10px">An item was unavailable. Check your email for the replacement offer and approve or decline it.</p>':'')+
         '<h2>'+(o.fulfillment==='shipping'?'Delivering to':'Pickup')+'</h2><p class="mut">'+
         (o.fulfillment==='shipping'?esc(o.address.street)+(o.address.street2?', '+esc(o.address.street2):'')+'<br>'+esc(o.address.city)+', '+esc(o.address.state)+' '+esc(o.address.zip):esc(o.pickup_instructions||'At Ageless inside Eastland Mall.'))+'</p>'+
-        (o.tracking_number?'<p>Tracking: <b>'+esc(o.tracking_carrier||'')+' '+esc(o.tracking_number)+'</b>'+(o.tracking_url?' · <a href="'+esc(o.tracking_url)+'" target="_blank" rel="noopener">Track on USPS</a>':'')+'</p>':'')+
+        (o.tracking_number?'<p>Tracking number: <b>'+esc(o.tracking_number)+'</b></p>':'')+
         '<h2>Items</h2><div class="o-items">'+o.items.map(function(i){ return '<div class="li"><img src="'+esc(i.image_url||'/assets/img/logo-sm.png')+'" alt=""><div><div class="li-name">'+esc(i.name)+(i.variation_name&&i.variation_name!=='Regular'?' <small>· '+esc(i.variation_name)+'</small>':'')+'</div>'+
           '<div class="li-price">'+i.qty+' × '+(i.list_cents?'<s>'+money(i.list_cents)+'</s> ':'')+money(i.unit_cents)+(i.original_name?' · replaces '+esc(i.original_name):'')+(i.status==='refunded'?' · refunded':'')+'</div></div><div class="li-tot">'+money(i.unit_cents*i.qty)+'</div></div>'; }).join('')+'</div>'+
         '<div class="sum" style="margin-top:10px"><div class="dr-total sm"><span>Subtotal</span><b>'+money(o.subtotal_cents)+'</b></div><div class="dr-total sm"><span>'+(o.fulfillment==='shipping'?'Delivery':'Pickup')+'</span><b>'+(o.shipping_cents?money(o.shipping_cents):'Free')+'</b></div>'+
