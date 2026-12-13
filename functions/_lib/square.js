@@ -7,7 +7,32 @@ import { encrypt, decrypt } from './crypto.js';
 
 const VERSION = '2025-10-16';
 export const SCOPES = ['MERCHANT_PROFILE_READ', 'ITEMS_READ', 'ITEMS_WRITE', 'INVENTORY_READ', 'INVENTORY_WRITE',
-  'ORDERS_READ', 'ORDERS_WRITE', 'PAYMENTS_READ', 'PAYMENTS_WRITE'];
+  'ORDERS_READ', 'ORDERS_WRITE', 'PAYMENTS_READ', 'PAYMENTS_WRITE', 'PAYMENTS_WRITE_ADDITIONAL_RECIPIENTS'];
+
+// ---------- delivery fee to BDT (Square app fee) ----------
+export const FEE_SCOPE = 'PAYMENTS_WRITE_ADDITIONAL_RECIPIENTS';
+async function tokenScopes(env, accessToken) {
+  try {
+    const r = await fetch(base(env) + '/oauth2/token/status', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken, 'Square-Version': VERSION, 'Content-Type': 'application/json' } });
+    const j = await r.json().catch(() => ({}));
+    return Array.isArray(j.scopes) ? j.scopes : [];
+  } catch { return []; }
+}
+// True when card payments can send the delivery fee to BDT. BDT_DELIVERY_FEE=0 turns it off.
+export async function feeAllowed(env) {
+  if (env.BDT_DELIVERY_FEE === '0') return false;
+  const s = await getSettings(env);
+  if (!s.sq_access) return false;
+  if (s.sq_fee_ok === '1') return true;
+  // Re-check Square at most once an hour (the owner may have allowed it since).
+  if (s.sq_fee_checked_at && Date.now() - Date.parse(s.sq_fee_checked_at) < 3600e3) return false;
+  await setSetting(env, 'sq_fee_checked_at', nowIso());
+  try {
+    const ok = (await tokenScopes(env, await accessToken(env))).includes(FEE_SCOPE);
+    if (ok) await setSetting(env, 'sq_fee_ok', '1');
+    return ok;
+  } catch { return false; }
+}
 
 export function squareEnv(env) { return env.SQUARE_ENV === 'production' ? 'production' : 'sandbox'; }
 export function base(env) { return squareEnv(env) === 'production' ? 'https://connect.squareup.com' : 'https://connect.squareupsandbox.com'; }
@@ -49,6 +74,8 @@ export async function completeOAuth(env, codeParam, state, redirectUri) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) { await log(env, 'error', 'Square OAuth token exchange failed', j); fail(502, 'Square did not accept the connection. Please try again.'); }
   await storeTokens(env, j);
+  // Whether Natan allowed the delivery-fee split (Square app fee to BDT, which pays for the shipping labels).
+  await setSetting(env, 'sq_fee_ok', (await tokenScopes(env, j.access_token)).includes(FEE_SCOPE) ? '1' : '');
   // pick the store location
   const locs = await api(env, 'GET', '/v2/locations');
   const active = (locs.locations || []).filter((l) => l.status === 'ACTIVE');
@@ -204,7 +231,8 @@ function lineItems(items) {
     ? { catalog_object_id: it.square_variation_id, quantity: String(it.qty) }
     : { name: it.name + (it.variation_name && it.variation_name !== 'Regular' ? ` (${it.variation_name})` : ''), quantity: String(it.qty), base_price_money: { amount: it.unit_cents, currency: 'USD' } });
 }
-function orderBody(c, o, items, shippingCents) {
+// tax: { percent: '7', name: 'Indiana sales tax', shipping: true } for pickups and Indiana delivery, else null.
+function orderBody(c, o, items, shippingCents, tax) {
   const order = { location_id: c.locationId, reference_id: o.code, line_items: lineItems(items) };
   // sale price: catalog items keep their catalog link and get a fixed per-line discount, so Square charges exactly what the site showed
   const disc = [];
@@ -216,7 +244,10 @@ function orderBody(c, o, items, shippingCents) {
     }
   });
   if (disc.length) order.discounts = disc;
-  if (shippingCents > 0) order.service_charges = [{ name: 'Shipping', amount_money: { amount: shippingCents, currency: 'USD' }, calculation_phase: 'TOTAL_PHASE' }];
+  if (tax) order.taxes = [{ uid: 'state-tax', name: tax.name, percentage: tax.percent, scope: 'ORDER', type: 'ADDITIVE' }];
+  if (shippingCents > 0) order.service_charges = [tax && tax.shipping
+    ? { name: 'Delivery', amount_money: { amount: shippingCents, currency: 'USD' }, calculation_phase: 'SUBTOTAL_PHASE', taxable: true }
+    : { name: 'Delivery', amount_money: { amount: shippingCents, currency: 'USD' }, calculation_phase: 'TOTAL_PHASE' }];
   const recipient = { display_name: o.name, email_address: o.email, phone_number: o.phone };
   if (o.fulfillment === 'shipping') {
     recipient.address = { address_line_1: o.ship_street, address_line_2: o.ship_street2 || undefined, locality: o.ship_city, administrative_district_level_1: o.ship_state, postal_code: o.ship_zip, country: 'US' };
@@ -226,21 +257,23 @@ function orderBody(c, o, items, shippingCents) {
   }
   return order;
 }
-export async function calculate(env, o, items, shippingCents) {
+export async function calculate(env, o, items, shippingCents, tax) {
   const c = await connection(env);
-  const r = await api(env, 'POST', '/v2/orders/calculate', { order: orderBody(c, o, items, shippingCents) });
+  const r = await api(env, 'POST', '/v2/orders/calculate', { order: orderBody(c, o, items, shippingCents, tax) });
   return { total: r.order.total_money.amount, tax: r.order.total_tax_money?.amount || 0, subtotalFromSquare: r.order.total_money.amount - (r.order.total_tax_money?.amount || 0) - shippingCents };
 }
-export async function createOrder(env, o, items, shippingCents) {
+export async function createOrder(env, o, items, shippingCents, tax) {
   const c = await connection(env);
-  const r = await api(env, 'POST', '/v2/orders', { idempotency_key: 'ord-' + o.code, order: orderBody(c, o, items, shippingCents) });
+  const r = await api(env, 'POST', '/v2/orders', { idempotency_key: 'ord-' + o.code, order: orderBody(c, o, items, shippingCents, tax) });
   return r.order;
 }
-export async function createPayment(env, { sourceId, verificationToken, amount, orderId, o }) {
+export async function createPayment(env, { sourceId, verificationToken, amount, orderId, o, appFeeCents = 0 }) {
   const c = await connection(env);
   const body = { source_id: sourceId, idempotency_key: 'pay-' + o.code + '-' + crypto.randomUUID().slice(0, 8), amount_money: { amount, currency: 'USD' },
     order_id: orderId, location_id: c.locationId, autocomplete: true, reference_id: o.code, buyer_email_address: o.email, note: 'Ageless website order ' + o.code };
   if (verificationToken) body.verification_token = verificationToken;
+  // The delivery fee goes to Black Daddy Tech (the app developer), who pays for the shipping label.
+  if (appFeeCents > 0) body.app_fee_money = { amount: appFeeCents, currency: 'USD' };
   if (o.fulfillment === 'shipping') body.shipping_address = { address_line_1: o.ship_street, address_line_2: o.ship_street2 || undefined, locality: o.ship_city, administrative_district_level_1: o.ship_state, postal_code: o.ship_zip, country: 'US' };
   return (await api(env, 'POST', '/v2/payments', body)).payment;
 }

@@ -1,5 +1,5 @@
 // Ageless shop — live catalog from the admin, cinematic "fly into the cart" + restock,
-// product detail, cart capped at real stock, and Square checkout when the store has connected Square.
+// product detail, cart capped at real stock, and secure card checkout once online payments are connected.
 (function(){
   var grid=document.getElementById('grid'), chips=document.getElementById('chips'), qIn=document.getElementById('q'),
       cartBtn=document.getElementById('cartBtn'), countEl=document.getElementById('cartCount'),
@@ -252,8 +252,14 @@
   function resetPay(){ step=1; started=null; $('coStep1').hidden=false; $('coStep2').hidden=true; $('coTaxRow').hidden=true; $('coTaxNote').hidden=false;
     placeBtn.disabled=false; delete placeBtn.dataset.accept; if(card){ try{card.destroy();}catch(e){} card=null; } btnLabel(); }
   function payWay(){ var r=co.querySelector('input[name=pay]:checked'); return method()==='shipping'?'card':(r?r.value:'store'); }
-  function btnLabel(){ if(step===1) placeBtn.textContent=payWay()==='store'?'Reserve for pickup':'Continue to payment';
-    $('sqNote').hidden=payWay()==='store'; $('coTaxNote').textContent=payWay()==='store'?'Sales tax, if any, is added at the register when you pay.':'Sales tax, if any, is added at payment.'; }
+  var D=function(){ return CFG.delivery||{}; }, addrOK=false;
+  function holdHours(){ return (CFG.pickup&&CFG.pickup.reserveHours)||D().reserveHours||48; }
+  function btnLabel(){ if(step===1) placeBtn.textContent=payWay()==='store'?'Reserve — pay at the store':'Continue to payment';
+    $('sqNote').hidden=payWay()==='store';
+    var t=D(), pct=t.taxPercent?t.taxPercent+'%':'';
+    $('coTaxNote').textContent=method()==='shipping'
+      ? (pct?(t.taxLabel||'Sales tax')+' ('+pct+') applies to deliveries in '+t.taxState+'.':'')
+      : (payWay()==='store'?'We hold your items for '+holdHours()+' hours. You pay at the counter, cash or card.':'Paid online — no rush, pick it up any time.'); }
   $('toCheckout').addEventListener('click',function(){ showCheckout(true); });
   $('backToCart').addEventListener('click',function(){ showCheckout(false); });
   function setupFulfil(){
@@ -266,22 +272,36 @@
     if(!pk.enabled&&sh.enabled) co.elements.method.value='shipping';
     if(pk.enabled&&!sh.enabled) co.elements.method.value='pickup';
     $('pickupNote').textContent=pk.enabled?[pk.instructions,pk.ready].filter(Boolean).join(' '):'';
-    $('shipNote').textContent=[sh.note||'Ships within the United States only.',sh.time,sh.freeOverCents?'Free shipping over '+money(sh.freeOverCents)+'.':''].filter(Boolean).join(' ');
+    $('shipNote').textContent=[sh.note||'We deliver to your door anywhere in the United States.',sh.freeOverCents?'Free delivery over '+money(sh.freeOverCents)+'.':'','Enter your address to see the delivery price and arrival date.'].filter(Boolean).join(' ');
     toggleAddr();
   }
   function method(){ return co.elements.method.value; }
   function toggleAddr(){ var s=method()==='shipping'; $('addrFields').hidden=!s; $('pickupNote').hidden=s;
     $('payWay').hidden=s||!(CFG.paymentsEnabled&&CFG.payInStore); btnLabel(); }
-  co.addEventListener('change',function(e){ if(e.target.name==='method'){ toggleAddr(); quote(); } if(e.target.name==='pay') btnLabel(); });
+  co.addEventListener('change',function(e){ if(e.target.name==='method'){ toggleAddr(); quote(); } if(e.target.name==='pay') btnLabel(); if(['state','zip','street','city'].indexOf(e.target.name)>=0){ addrOK=false; quote(); } });
+  co.addEventListener('input',function(e){ if(e.target.name==='zip'&&/^\d{5}$/.test(e.target.value.trim())){ addrOK=false; quote(); } });
+  function addrPart(){ var f=co.elements; return {street:f.street.value.trim(),street2:f.street2.value.trim(),city:f.city.value.trim(),state:f.state.value,zip:f.zip.value.trim()}; }
+  function prettyDay(d){ try{ return new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:'UTC'}); }catch(e){ return d; } }
   function items(){ return lines().map(function(l){return {variation_id:l.v.id,qty:l.qty};}); }
   function quote(){
     clearTimeout(quoteT);
     quoteT=setTimeout(function(){
       if(!items().length) return;
-      api('/checkout/quote',{items:items(),fulfillment:method()}).then(function(q){
+      var ship_=method()==='shipping', body={items:items(),fulfillment:method()};
+      if(ship_) body.address=addrPart();
+      api('/checkout/quote',body).then(function(q){
         $('coSaveRow').hidden=!q.saved_cents; $('coSave').textContent='−'+money(q.saved_cents||0);
-        $('coSub').textContent=money(q.subtotal_cents); $('coShip').textContent=method()==='shipping'?(q.shipping_cents?money(q.shipping_cents):'Free'):'Free (pickup)';
-        $('coTotal').textContent=money(q.subtotal_cents+q.shipping_cents);
+        $('coSub').textContent=money(q.subtotal_cents);
+        $('coShip').textContent=ship_?(q.shipping_cents==null?'Enter address':(q.shipping_cents?money(q.shipping_cents):'Free')):'Free (pickup)';
+        $('coTaxRow').hidden=!(q.tax_known&&q.tax_cents); $('coTax').textContent=money(q.tax_cents||0);
+        $('coTotal').textContent=money(q.total_cents);
+        if(ship_){
+          var bits=[];
+          if(q.shipping_service) bits.push(q.shipping_service+' to your door.');
+          if(q.estimate&&q.shipping_cents!=null) bits.push('Estimated arrival: '+prettyDay(q.estimate.date)+'.');
+          if(q.zip_ok===false) bits.push('That ZIP code doesn\'t look like it matches the state — please check it.');
+          $('shipNote').textContent=bits.length?bits.join(' '):'Enter your address to see the delivery price and arrival date.';
+        }
         if(q.problems.length){ msg(q.problems.map(function(p){return esc((p.name?p.name+': ':'')+p.reason);}).join('<br>'),'err'); placeBtn.disabled=true; }
         else { msg(''); placeBtn.disabled=false; }
       }).catch(function(e){ msg(esc(e.message),'err'); });
@@ -289,7 +309,7 @@
   }
   function details(){
     var f=co.elements, d={ customer:{name:f.name.value.trim(),email:f.email.value.trim(),phone:f.phone.value.trim()}, fulfillment:method(), notes:f.notes.value.trim(), items:items() };
-    if(d.fulfillment==='shipping') d.address={street:f.street.value.trim(),street2:f.street2.value.trim(),city:f.city.value.trim(),state:f.state.value,zip:f.zip.value.trim()};
+    if(d.fulfillment==='shipping'){ d.address=addrPart(); if(addrOK) d.addressConfirmed=true; }
     return d;
   }
   function loadSquare(){
@@ -301,7 +321,7 @@
   function showPayment(s){
     started=s; step=2; $('coStep1').hidden=true; $('coStep2').hidden=false;
     $('coSub').textContent=money(s.subtotal_cents); $('coShip').textContent=s.shipping_cents?money(s.shipping_cents):(method()==='shipping'?'Free':'Free (pickup)');
-    $('coTaxRow').hidden=false; $('coTax').textContent=money(s.tax_cents); $('coTaxNote').hidden=true; $('coTotal').textContent=money(s.total_cents);
+    $('coTaxRow').hidden=!s.tax_cents; $('coTax').textContent=money(s.tax_cents); $('coTaxNote').hidden=true; $('coTotal').textContent=money(s.total_cents);
     var mins=Math.max(1,Math.round((Date.parse(s.hold_expires_at)-Date.now())/60000));
     $('holdNote').textContent='Your items are reserved for about '+mins+' minutes while you pay.';
     placeBtn.textContent='Pay '+money(s.total_cents); placeBtn.disabled=true;
@@ -341,7 +361,7 @@
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.customer.email)){ msg('Please enter a valid email — your receipt goes there.','err'); f.email.focus(); return; }
     if(d.customer.phone.replace(/\D/g,'').length<10){ msg('Please enter a valid phone number.','err'); f.phone.focus(); return; }
     if(d.fulfillment==='shipping'){ var a=d.address;
-      if(a.street.length<4||a.city.length<2||!a.state||!/^\d{5}(-\d{4})?$/.test(a.zip)){ msg('Please fill in your full US shipping address.','err'); return; } }
+      if(a.street.length<4||a.city.length<2||!a.state||!/^\d{5}(-\d{4})?$/.test(a.zip)){ msg('Please fill in your full US delivery address.','err'); return; } }
     placeBtn.disabled=true; placeBtn.textContent='Reserving your items…';
     if(payWay()==='store'){
       api('/checkout/reserve',d).then(function(res){
@@ -355,6 +375,8 @@
     }
     api('/checkout/start',d).then(showPayment).catch(function(e){
       resetPay();
+      if(e.data&&e.data.zipMismatch){ msg(esc(e.message)+' <button type="button" class="linkish" id="addrYes">My address is correct</button>','err');
+        var y=$('addrYes'); if(y) y.onclick=function(){ addrOK=true; msg(''); co.requestSubmit?co.requestSubmit():placeBtn.click(); }; return; }
       msg(esc(e.message)+(e.data&&e.data.problems?' <button type="button" class="linkish" id="reCart">Update cart</button>':''),'err');
       if(e.data&&e.data.problems){ refreshCatalog(); var b=$('reCart'); if(b) b.onclick=function(){ showCheckout(false); }; }
     });
