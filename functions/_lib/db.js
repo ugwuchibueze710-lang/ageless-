@@ -82,6 +82,37 @@ const MIGRATIONS = [
    ALTER TABLE bdt_messages ADD COLUMN reply_to TEXT;
    ALTER TABLE bdt_messages ADD COLUMN files TEXT;
    CREATE INDEX IF NOT EXISTS bdt_messages_reply_to ON bdt_messages(reply_to)`,
+  // v9 — delivery like Jewell Crew: live shipping prices, labels, tracking, delivery estimates; 48-hour pay-in-store holds
+  `ALTER TABLE orders ADD COLUMN eta_days INTEGER;
+   ALTER TABLE orders ADD COLUMN eta_set_at TEXT;
+   ALTER TABLE orders ADD COLUMN packaged_at TEXT;
+   ALTER TABLE orders ADD COLUMN shipped_at TEXT;
+   ALTER TABLE orders ADD COLUMN delivered_at TEXT;
+   ALTER TABLE orders ADD COLUMN tracking_status TEXT;
+   ALTER TABLE orders ADD COLUMN tracking_detail TEXT;
+   ALTER TABLE orders ADD COLUMN tracking_checked_at TEXT;
+   ALTER TABLE orders ADD COLUMN ship_shipment_id TEXT;
+   ALTER TABLE orders ADD COLUMN ship_rate_id TEXT;
+   ALTER TABLE orders ADD COLUMN ship_service TEXT;
+   ALTER TABLE orders ADD COLUMN ship_rate_cents INTEGER;
+   ALTER TABLE orders ADD COLUMN label_status TEXT;
+   ALTER TABLE orders ADD COLUMN label_url TEXT;
+   ALTER TABLE orders ADD COLUMN label_pdf_url TEXT;
+   ALTER TABLE orders ADD COLUMN label_format TEXT;
+   ALTER TABLE orders ADD COLUMN label_error TEXT;
+   ALTER TABLE orders ADD COLUMN label_bought_at TEXT;
+   ALTER TABLE orders ADD COLUMN tracker_id TEXT;
+   ALTER TABLE orders ADD COLUMN dropped_off_at TEXT;
+   ALTER TABLE orders ADD COLUMN shipped_email_at TEXT;
+   ALTER TABLE orders ADD COLUMN scan_form_id TEXT;
+   ALTER TABLE orders ADD COLUMN delivery_fee_cents INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE orders ADD COLUMN reserve_expires_at TEXT;
+   ALTER TABLE variations ADD COLUMN weight_grams INTEGER;
+   ALTER TABLE products ADD COLUMN weight_grams INTEGER;
+   CREATE TABLE IF NOT EXISTS scan_forms (id TEXT PRIMARY KEY, url TEXT NOT NULL, order_ids TEXT, created_by TEXT, created_at TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS idx_orders_zip ON orders(ship_zip);
+   CREATE INDEX IF NOT EXISTS idx_orders_tracker ON orders(tracker_id);
+   UPDATE settings SET v = '' WHERE k = 'shipping_time_text' AND v = 'Usually arrives in 3–5 business days.'`,
 ];
 
 // The 11 items already on the site: photos cut from the store's own Google photos.
@@ -120,6 +151,15 @@ const DEFAULT_SETTINGS = {
   store_address: 'Inside Eastland Mall\n800 N Green River Rd\nEvansville, IN 47715',
   store_hours: JSON.stringify([['Monday – Thursday', '10 AM – 8 PM'], ['Friday – Saturday', '10 AM – 9 PM'], ['Sunday', '12 PM – 6 PM']]),
   sale_enabled: '0', sale_percent: '', sale_category_id: '', sale_label: '', sale_ends: '',
+  // Indiana sales tax: pickups at the store and deliveries to Indiana (delivery charges are taxable in Indiana).
+  tax_state: 'IN', tax_rate_bp: '700', tax_shipping: '1', tax_label: 'Indiana sales tax',
+  // Reserve now, pay at the store: items are held this many hours, then go back on the shelf.
+  reserve_hold_hours: '48',
+  // Shipping labels (BDT's shared shipping account): package size/weight, ship-from address, automatic USPS pickup.
+  item_weight_grams: '200', packaging_weight_grams: '60', parcel_in: '10x8x4',
+  ship_from_name: 'Ageless', ship_from_street1: '800 N Green River Rd', ship_from_street2: 'Eastland Mall', ship_from_city: 'Evansville', ship_from_state: 'IN', ship_from_zip: '47715', ship_from_phone: '3175992537',
+  label_auto: 'on', label_format: '4x6', printnode_printer_id: '', last_pickup: '', auto_pickup: 'on',
+  carrier_pickup_note: 'Ageless store inside Eastland Mall - ask at the counter.',
 };
 
 // Active sale percent for a product's category (0 when no sale).

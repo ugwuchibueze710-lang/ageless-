@@ -49,7 +49,7 @@ export function prettyDate(d) {
 function totals(o) {
   const unpaid = o.payment_method === 'store' && !o.paid_at;
   return `<p>${o.discount_cents ? 'You saved ' + money(o.discount_cents) + ' · ' : ''}Subtotal ${money(o.subtotal_cents)}${o.shipping_cents ? ' · Shipping ' + money(o.shipping_cents) : ''}${o.tax_cents ? ' · Tax ' + money(o.tax_cents) : ''}<br>` +
-    (unpaid ? `<b>Due at pickup: ${money(o.total_cents)}</b> <span style="color:#777">(plus sales tax, if any, at the register)</span>` : `<b>Total ${money(o.total_cents)}</b>`) + '</p>';
+    (unpaid ? `<b>Due at pickup: ${money(o.total_cents)}</b>${o.tax_cents ? ' <span style="color:#777">(sales tax included)</span>' : ''}` : `<b>Total ${money(o.total_cents)}</b>`) + '</p>';
 }
 
 export async function notify(env, kind, o, items, extra = {}) {
@@ -70,18 +70,34 @@ export async function notify(env, kind, o, items, extra = {}) {
   const fulfil = !o ? '' : o.fulfillment === 'pickup'
     ? `<p><b>In-store pickup.</b> ${esc(kind === 'ready_for_pickup' ? String(s.pickup_instructions || '').replace(/\s*We(?:'ll| will) email you[^.]*\.?/gi, '') : (s.pickup_instructions || ''))}</p>`
     : `<p><b>Shipping to:</b><br>${esc(o.name)}<br>${esc(o.ship_street)}${o.ship_street2 ? '<br>' + esc(o.ship_street2) : ''}<br>${esc(o.ship_city)}, ${esc(o.ship_state)} ${esc(o.ship_zip)}</p>`;
+  const first = o ? esc(String(o.name || '').split(' ')[0]) : '';
+  // When a pay-at-the-store reservation is released (48 hours by default).
+  const holdUntil = o && o.reserve_expires_at ? new Date(o.reserve_expires_at).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' }) : '';
+  const holdLine = unpaid
+    ? `<p style="background:#fff3cd;padding:10px 14px;border-radius:10px"><b>We hold it for you until ${esc(holdUntil || (Number(s.reserve_hold_hours) || 48) + ' hours from now')}.</b> After that the items go back on the shelf. Can't make it? Reply or call ${esc(s.store_phone || 'the store')}.</p>`
+    : '<p><b>No rush</b> — your order is paid and waits for you at the counter. Pick it up whenever you\'re ready.</p>';
+  const btn = (href, label) => `<p style="margin:18px 0"><a href="${esc(href)}" style="background:#14101c;color:#fff;padding:12px 22px;border-radius:24px;text-decoration:none;font-weight:bold;display:inline-block">${esc(label)}</a></p>`;
+  const steps = (n) => `<table style="width:100%;margin:14px 0;border-collapse:collapse"><tr>${['Received', 'Packed', 'Shipped', 'Delivered'].map((w, i) =>
+    `<td style="text-align:center;font-size:12px;padding:8px 2px;border-bottom:4px solid ${i <= n ? '#b14dff' : '#e6e0ee'};color:${i <= n ? '#14101c' : '#999'};font-weight:${i === n ? 'bold' : 'normal'}">${w}</td>`).join('')}</tr></table>`;
+  const trackBox = o && o.tracking_number ? `<div style="background:#f3eefc;border-radius:12px;padding:14px 16px;margin:14px 0">
+      <div style="font-size:13px;color:#555">Tracking number</div><div style="font-size:18px;font-weight:bold;letter-spacing:.04em">${esc(o.tracking_number)}</div>
+      ${extra.trackUrl ? btn(extra.trackUrl, 'Track your package') : ''}</div>` : '';
   const M = {
-    store_new_order: [s.store_email, `New ${o.fulfillment === 'pickup' ? 'PICKUP' : 'SHIPPING'} order ${o.code} — ${money(o.total_cents)}${unpaid ? ' — PAY AT PICKUP' : ' — PAID'}`,
-      shell(`New order ${o.code}`, `${unpaid ? '<p style="background:#fff3cd;padding:8px 12px;border-radius:8px"><b>Not paid yet</b> — the customer pays when they pick up. Pull the items and keep them aside.</p>' : ''}<p>${esc(o.name)} · ${esc(o.phone)} · ${esc(o.email)}</p>${items_(items)}${totals(o)}${fulfil}${o.notes ? '<p>Note: ' + esc(o.notes) + '</p>' : ''}${link}`)],
+    store_new_order: [s.store_email, `New ${o.fulfillment === 'pickup' ? 'PICKUP' : 'DELIVERY'} order ${o.code} — ${money(o.total_cents)}${unpaid ? ' — PAY AT PICKUP' : ' — PAID'}`,
+      shell(`New order ${o.code}`, `${unpaid ? '<p style="background:#fff3cd;padding:8px 12px;border-radius:8px"><b>Not paid yet</b> — the customer pays when they pick up. Pull the items and keep them aside.</p>' : ''}<p>${esc(o.name)} · ${esc(o.phone)} · ${esc(o.email)}</p>${items_(items)}${totals(o)}${fulfil}${o.notes ? '<p>Note: ' + esc(o.notes) + '</p>' : ''}${o.fulfillment === 'shipping' ? '<p><b>Next step:</b> open <b>Shipping</b> in the admin, print the label and the packing slip, pack it and stick the label on. USPS picks it up at the store.</p>' : ''}${link}`)],
     customer_confirmation: unpaid
       ? [o.email, `Your Ageless pickup order ${o.code} is reserved`,
-        shell('Your order is reserved!', `<p>Thanks, ${esc(o.name.split(' ')[0])}! Order <b>${o.code}</b> is set aside for you. <b>You pay when you pick it up</b> — cash or card at the counter.</p>${items_(items)}${totals(o)}${eta}${fulfil}<p>We'll hold your order for ${Number(s.pickup_hold_days) || 3} days. Can't make it? Just reply or call ${esc(s.store_phone || 'the store')}.</p>${link}`)]
+        shell('Your order is reserved!', `<p>Thanks, ${first}! Order <b>${o.code}</b> is set aside for you. <b>You pay when you pick it up</b> — cash or card at the counter.</p>${holdLine}${items_(items)}${totals(o)}${eta}${fulfil}${link}`)]
       : [o.email, `Your Ageless order ${o.code} is confirmed`,
-        shell('Thank you for your order!', `<p>Order <b>${o.code}</b> is paid.</p>${items_(items)}${totals(o)}${eta}${fulfil}${link}`)],
+        (o.fulfillment === 'shipping'
+          ? shell('We received your order!', `<p>Thank you, ${first}! Your payment went through and we're getting order <b>${o.code}</b> ready to ship.</p>${steps(0)}${arrive || eta}${items_(items)}${totals(o)}${fulfil}<p>We'll email your <b>tracking link</b> as soon as it ships.</p>${link}`)
+          : shell('Thank you for your order!', `<p>Order <b>${o.code}</b> is paid.</p>${items_(items)}${totals(o)}${eta}${fulfil}${holdLine}${link}`))],
     ready_for_pickup: [o.email, `Order ${o.code} is ready for pickup`,
-      shell('Your order is ready!', `<p>Good news, ${esc((o.name || '').split(' ')[0])}! Order <b>${o.code}</b> is packed and ready — come pick it up at Ageless.</p>${items_(items)}${unpaid ? `<p><b>Amount due at pickup: ${money(o.total_cents)}</b> (plus sales tax, if any).</p>` : '<p>It\'s already paid — just give us your name or order number.</p>'}${fulfil}<p>We'll hold it for ${Number(s.pickup_hold_days) || 3} days.</p>${hours}${link}`)],
-    shipped: [o.email, `Order ${o.code} is on its way${o.eta_date ? ' — arriving ' + prettyDate(o.eta_date) : ''}`,
-      shell('Your order is on its way!', `<p>Order <b>${o.code}</b> has shipped.</p>${arrive}${etaNote}${track}${items_(items)}${fulfil}${link}`)],
+      shell('Your order is ready!', `<p>Good news, ${esc((o.name || '').split(' ')[0])}! Order <b>${o.code}</b> is packed and ready — come pick it up at Ageless.</p>${items_(items)}${unpaid ? `<p><b>Amount due at pickup: ${money(o.total_cents)}</b>${o.tax_cents ? ' (sales tax included)' : ''}.</p>` : '<p>It\'s already paid — just give us your name or order number.</p>'}${fulfil}${holdLine}${hours}${link}`)],
+    shipped: [o.email, `Your order ${o.code} has shipped — track your package`,
+      shell('Your order is on its way!', `<p>Hi ${first}, your order <b>${o.code}</b> has shipped and is heading to you.</p>${trackBox || track}${arrive}${etaNote}${steps(2)}${items_(items)}${fulfil}<p style="color:#555">Tracking can take up to 24 hours to show the first scan.</p>${extra.trackUrl ? '' : link}`)],
+    delivered: [o.email, `Your order ${o.code} was delivered`,
+      shell('Your package was delivered!', `<p>Hi ${first}, order <b>${o.code}</b> was delivered. We hope you love it!</p>${steps(3)}${items_(items)}<p>Anything wrong? Just reply to this email and we'll make it right.</p>${link}`)],
     delivery_update: [o.email, `New delivery date for order ${o.code}${o.eta_date ? ': ' + prettyDate(o.eta_date) : ''}`,
       shell('Your delivery date changed', `<p>We have an update on order <b>${o.code}</b>.</p>${arrive}${etaNote}${track}${items_(items)}${link}`)],
     substitution_offer: [o.email, `Action needed: an item in order ${o.code} is unavailable`,

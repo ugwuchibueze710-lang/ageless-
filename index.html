@@ -159,12 +159,12 @@
       <label>Phone<input name="phone" type="tel" required autocomplete="tel" maxlength="30"></label>
       <fieldset class="seg" id="fulfil"><legend>How do you want it?</legend>
         <label id="optPickup"><input type="radio" name="method" value="pickup" checked> Pick up at the store <small>(free)</small></label>
-        <label id="optShip"><input type="radio" name="method" value="shipping"> Ship to me <small>(US only)</small></label>
+        <label id="optShip"><input type="radio" name="method" value="shipping"> Deliver to me <small>(USPS, US only)</small></label>
       </fieldset>
       <p class="fine" id="pickupNote"></p>
       <fieldset class="seg" id="payWay"><legend>How do you want to pay?</legend>
-        <label id="optPayNow"><input type="radio" name="pay" value="card"> Pay now with card</label>
-        <label id="optPayStore"><input type="radio" name="pay" value="store"> Pay when I pick up <small>(cash or card at the counter)</small></label>
+        <label id="optPayNow"><input type="radio" name="pay" value="card"> Pay now online <small>(pick it up any time — no rush)</small></label>
+        <label id="optPayStore"><input type="radio" name="pay" value="store"> Reserve, pay at the store <small>(held 48 hours, cash or card)</small></label>
       </fieldset>
       <p class="fine soon" id="soonNote" hidden>Online payment and delivery are coming soon. For now, reserve your items and pay when you pick up.</p>
       <div class="addr" id="addrFields" hidden>
@@ -180,10 +180,10 @@
     <div class="sum" id="coSum">
       <div class="dr-total sm save" id="coSaveRow" hidden><span>You save</span><b id="coSave">$0.00</b></div>
       <div class="dr-total sm"><span>Subtotal</span><b id="coSub">$0.00</b></div>
-      <div class="dr-total sm"><span>Shipping</span><b id="coShip">Free</b></div>
+      <div class="dr-total sm"><span>Delivery</span><b id="coShip">Free</b></div>
       <div class="dr-total sm" id="coTaxRow" hidden><span>Sales tax</span><b id="coTax">$0.00</b></div>
       <div class="dr-total"><span>Total</span><b id="coTotal">$0.00</b></div>
-      <p class="fine" id="coTaxNote">Sales tax, if any, is added at payment.</p>
+      <p class="fine" id="coTaxNote"></p>
     </div>
     <div id="coStep2" hidden>
       <h4>Payment</h4>
