@@ -168,7 +168,7 @@
       </fieldset>
       <p class="fine soon" id="soonNote" hidden>Online payment and delivery are coming soon. For now, reserve your items and pay when you pick up.</p>
       <div class="addr" id="addrFields" hidden>
-        <label>Street address<input name="street" autocomplete="address-line1" maxlength="120"></label>
+        <label class="addr-suggest">Street address<input name="street" autocomplete="address-line1" maxlength="120" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="addrList"><ul id="addrList" class="addr-list" role="listbox" hidden></ul></label>
         <label>Apt / suite (optional)<input name="street2" autocomplete="address-line2" maxlength="120"></label>
         <label>City<input name="city" autocomplete="address-level2" maxlength="60"></label>
         <div class="row"><label>State<select name="state" autocomplete="address-level1"><option value="">Choose…</option></select></label>

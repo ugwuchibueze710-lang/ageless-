@@ -280,6 +280,34 @@
     $('payWay').hidden=s||!(CFG.paymentsEnabled&&CFG.payInStore); btnLabel(); }
   co.addEventListener('change',function(e){ if(e.target.name==='method'){ toggleAddr(); quote(); } if(e.target.name==='pay') btnLabel(); if(['state','zip','street','city'].indexOf(e.target.name)>=0){ addrOK=false; quote(); } });
   co.addEventListener('input',function(e){ if(e.target.name==='zip'&&/^\d{5}$/.test(e.target.value.trim())){ addrOK=false; quote(); } });
+  // Address suggestions while typing: pick one and the city, state and ZIP fill in by themselves.
+  (function(){
+    var inp=co.elements.street, list=$('addrList'), t=null, last='', items=[], sel=-1;
+    if(!inp||!list) return;
+    function close(){ list.hidden=true; list.innerHTML=''; items=[]; sel=-1; inp.setAttribute('aria-expanded','false'); }
+    function pick(i){ var a=items[i]; if(!a) return; var f=co.elements;
+      f.street.value=a.street; f.city.value=a.city; f.state.value=a.state; f.zip.value=a.zip; close(); addrOK=false; quote();
+      if(f.street2) f.street2.focus(); }
+    function show(list_){ items=list_; sel=-1;
+      if(!items.length){ close(); return; }
+      list.innerHTML=items.map(function(a,i){ return '<li role="option" id="addrOpt'+i+'" data-i="'+i+'">'+esc(a.label)+'</li>'; }).join('');
+      list.hidden=false; inp.setAttribute('aria-expanded','true'); }
+    inp.addEventListener('input',function(){
+      var q=inp.value.trim(); clearTimeout(t);
+      if(q.length<4||!/\d/.test(q)){ close(); return; }
+      t=setTimeout(function(){ if(q===last) return; last=q;
+        fetch('/api/address/suggest?q='+encodeURIComponent(q)).then(function(r){ return r.json(); }).then(function(j){ if(inp.value.trim()===q) show(j.results||[]); }).catch(close); },250);
+    });
+    inp.addEventListener('keydown',function(e){
+      if(list.hidden) return;
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); sel=(sel+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
+        Array.prototype.forEach.call(list.children,function(li,i){ li.setAttribute('aria-selected',i===sel?'true':'false'); }); inp.setAttribute('aria-activedescendant','addrOpt'+sel); }
+      else if(e.key==='Enter'&&sel>=0){ e.preventDefault(); pick(sel); }
+      else if(e.key==='Escape') close();
+    });
+    list.addEventListener('mousedown',function(e){ var li=e.target.closest('li'); if(li){ e.preventDefault(); pick(+li.dataset.i); } });
+    inp.addEventListener('blur',function(){ setTimeout(close,150); });
+  })();
   function addrPart(){ var f=co.elements; return {street:f.street.value.trim(),street2:f.street2.value.trim(),city:f.city.value.trim(),state:f.state.value,zip:f.zip.value.trim()}; }
   function prettyDay(d){ try{ return new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',timeZone:'UTC'}); }catch(e){ return d; } }
   function items(){ return lines().map(function(l){return {variation_id:l.v.id,qty:l.qty};}); }
@@ -297,7 +325,6 @@
         $('coTotal').textContent=money(q.total_cents);
         if(ship_){
           var bits=[];
-          if(q.shipping_service) bits.push(q.shipping_service+' to your door.');
           if(q.estimate&&q.shipping_cents!=null) bits.push('Estimated arrival: '+prettyDay(q.estimate.date)+'.');
           if(q.zip_ok===false) bits.push('That ZIP code doesn\'t look like it matches the state — please check it.');
           $('shipNote').textContent=bits.length?bits.join(' '):'Enter your address to see the delivery price and arrival date.';

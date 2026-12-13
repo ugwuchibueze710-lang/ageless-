@@ -79,22 +79,6 @@ export async function callBdt(env, path, body, timeoutMs = 10000) {
   return { status: res.status, data };
 }
 
-/**
- * True when a request really comes from BDT (same signature scheme, BDT to site). Package updates
- * for BDT's shared shipping account are passed on this way.
- */
-export async function verifyFromBdt(env, headers, raw) {
-  const link = await getLink(env); if (!link) return false;
-  const site = headers.get('x-bdt-site'), ts = headers.get('x-bdt-timestamp'), nonce = headers.get('x-bdt-nonce'), sig = headers.get('x-bdt-signature');
-  if (!site || !ts || !nonce || !sig || site !== link.site_id) return false;
-  const age = Math.abs(Date.now() / 1000 - Number(ts));
-  if (!Number.isFinite(age) || age > 300) return false;
-  const want = await hmacHex(await decrypt(env, link.secret_enc), `${ts}.${nonce}.${raw}`);
-  if (want.length !== sig.length) return false;
-  let diff = 0; for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ sig.charCodeAt(i);
-  return diff === 0;
-}
-
 /** Uploads one message attachment to BDT (§3.1 step 2), signed over the file's SHA-256. The bytes stream straight through. */
 export async function putFile(env, path, body, length, sha256hex, filename) {
   const link = await getLink(env); if (!link) return { skipped: 'not connected' };

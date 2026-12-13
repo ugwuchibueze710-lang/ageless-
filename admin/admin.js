@@ -16,21 +16,26 @@
   function addBusinessDays(n) { var t = new Date(); while (n > 0) { t.setDate(t.getDate() + 1); if (t.getDay() !== 0 && t.getDay() !== 6) n--; } return ymd(t); }
   // Ship an order (first=true) or change its delivery day later. The customer gets an email with the item photos and the day.
   function etaModal(o, id, first) {
-    var def = o.eta_date || addBusinessDays(Number(o.delivery_days) || 4), today = ymd(new Date());
-    var m = modal('<h2>' + (first ? 'Mark shipped' : 'Change delivery date') + '</h2>' +
-      '<p class="muted small">' + (first ? 'The customer gets an email with a photo of each item and the day it arrives.' : 'The customer gets an email with the new day.') + '</p>' +
-      '<form class="form" id="etaf"><label>Customer gets it on<input type="date" name="eta_date" required min="' + today + '" value="' + esc(def) + '"></label>' +
+    var days = Number(o.delivery_days) || 4, today = ymd(new Date());
+    var defTo = o.eta_date || addBusinessDays(days + 1), defFrom = o.eta_from || addBusinessDays(Math.max(1, days - 1));
+    var m = modal('<h2>' + (first ? 'Sent — delivery dates' : 'Change delivery dates') + '</h2>' +
+      '<p class="muted small">' + (first ? 'The customer gets an email that the order is on its way, with these dates.' : 'The customer gets an email with the new dates.') + '</p>' +
+      '<form class="form" id="etaf"><div class="grid g2"><label>Earliest delivery day<input type="date" name="eta_from" min="' + today + '" value="' + esc(defFrom) + '"></label>' +
+      '<label>Latest delivery day<input type="date" name="eta_date" required min="' + today + '" value="' + esc(defTo) + '"></label></div>' +
       '<p class="muted small" id="etaPretty"></p>' +
-      '<label>Message to the customer (optional)<input name="eta_note" maxlength="200" value="' + esc(o.eta_note || '') + '" placeholder="e.g. Delivered by USPS, usually by 5 PM"></label>' +
-      '<label>Carrier (optional)<input name="carrier" value="' + esc(o.tracking_carrier || '') + '" placeholder="USPS, UPS, FedEx…"></label><label>Tracking number (optional)<input name="tracking" value="' + esc(o.tracking_number || '') + '"></label>' +
-      '<div class="row"><button class="btn primary">' + (first ? 'Mark shipped & email customer' : 'Save & email customer') + '</button><button type="button" class="btn" data-close>Cancel</button></div></form>');
-    var f = $('#etaf', m), pretty = function () { $('#etaPretty', m).textContent = f.eta_date.value ? 'Email will say: Arriving ' + prettyDay(f.eta_date.value) : ''; };
-    f.eta_date.oninput = pretty; pretty();
+      '<label>Message to the customer (optional)<input name="eta_note" maxlength="200" value="' + esc(o.eta_note || '') + '" placeholder="e.g. Thank you for shopping at Ageless!"></label>' +
+      '<div class="row"><button class="btn primary">' + (first ? 'Sent — email the customer' : 'Save & email customer') + '</button><button type="button" class="btn" data-close>Cancel</button></div></form>');
+    var f = $('#etaf', m), pretty = function () {
+      var a = f.eta_from.value, b = f.eta_date.value;
+      $('#etaPretty', m).textContent = b ? 'Email will say: ' + (a && a !== b ? 'Estimated delivery ' + prettyDay(a) + ' – ' + prettyDay(b) : 'Arriving ' + prettyDay(b)) : '';
+    };
+    f.eta_date.oninput = pretty; f.eta_from.oninput = pretty; pretty();
     f.onsubmit = function (e) {
       e.preventDefault();
-      var body = { eta_date: f.eta_date.value, eta_note: f.eta_note.value, carrier: f.carrier.value, tracking: f.tracking.value };
+      if (f.eta_from.value && f.eta_from.value > f.eta_date.value) { toast('The earliest day must be before the latest day.', true); return; }
+      var body = { eta_from: f.eta_from.value, eta_date: f.eta_date.value, eta_note: f.eta_note.value };
       if (first) body.status = 'shipped';
-      act(f.querySelector('.primary'), api('/admin/orders/' + o.id + (first ? '/status' : '/eta'), { method: 'POST', body: body }), first ? 'Marked shipped — customer emailed' : 'Delivery date updated — customer emailed').then(function () { m.remove(); viewOrder(id); });
+      act(f.querySelector('.primary'), api('/admin/orders/' + o.id + (first ? '/status' : '/eta'), { method: 'POST', body: body }), first ? 'Marked sent — customer emailed' : 'Delivery dates updated — customer emailed').then(function () { m.remove(); viewOrder(id); });
     };
   }
   function statusBadge(s) { var cls = { paid: 'b-ok', processing: 'b-warn', awaiting_approval: 'b-warn', ready_for_pickup: 'b-ok', shipped: 'b-ok', completed: '', canceled: 'b-bad', refunded: 'b-bad', payment_failed: 'b-bad', pending_payment: '' }[s] || ''; return '<span class="badge ' + cls + '">' + esc(STATUS[s] || s) + '</span>'; }
@@ -396,16 +401,13 @@
     window.scrollTo(0, 0);
     app.innerHTML = '<p class="muted center pad">Loading…</p>';
     var views = { home: viewHome, orders: parts[1] ? function () { viewOrder(parts[1]); } : viewOrders, products: parts[1] ? function () { viewProduct(parts[1]); } : viewProducts,
-      shipping: function () { if (window.JCC_SHIP) window.JCC_SHIP.view(app); else viewOrders(); },
       stock: viewStock, categories: viewCategories, settings: viewSettings, staff: parts[1] ? function () { viewActivity(parts[1]); } : viewStaff, activity: function () { viewActivity(null); }, outbox: viewOutbox, more: viewMore, log: viewLog, it: viewIt, billing: viewBilling };
-    var need = { shipping: 'orders', orders: 'orders', products: 'products', stock: 'stock', categories: 'products', settings: 'settings', staff: 'staff', activity: 'staff', outbox: 'orders', log: 'staff' }[v];
+    var need = { orders: 'orders', products: 'products', stock: 'stock', categories: 'products', settings: 'settings', staff: 'staff', activity: 'staff', outbox: 'orders', log: 'staff' }[v];
     if (need && !can(need)) { app.innerHTML = '<p class="alert">You don\'t have access to this page. Ask the owner if you need it.</p>'; return; }
     (views[v] || viewHome)();
   }
   aiInit();
   hpInit();
-  // The Shipping page (shipping.js) uses the same helpers as the rest of the admin.
-  window.JCC_ADMIN = { api: api, esc: esc, toast: toast, modal: modal, go: go, can: can, act: act };
   // language switch (English / Hebrew) — anywhere a [data-lang-toggle] button appears
   function langLabels() { $$('[data-lang-toggle]').forEach(function (b) { var t = ADMIN_I18N.lang === 'he' ? 'English' : 'עברית'; if (b.textContent !== t) b.textContent = t; }); }
   document.addEventListener('click', function (e) { if (!e.target.closest('[data-lang-toggle]')) return; ADMIN_I18N.set(ADMIN_I18N.lang === 'he' ? 'en' : 'he'); langLabels(); if ($('#guide') || $('.login.card .notr-page')) route(); });
@@ -869,29 +871,20 @@
       var unpaidStore = o.payment_method === 'store' && !o.paid_at, open = ['processing', 'ready_for_pickup', 'awaiting_approval'].indexOf(o.status) >= 0;
       var addr = o.fulfillment === 'shipping' ? esc(o.ship_street) + (o.ship_street2 ? '<br>' + esc(o.ship_street2) : '') + '<br>' + esc(o.ship_city) + ', ' + esc(o.ship_state) + ' ' + esc(o.ship_zip) : '';
       var actions = [];
-      if (['paid'].indexOf(o.status) >= 0) actions.push(['processing', 'Start processing']);
+      if (['paid'].indexOf(o.status) >= 0) actions.push(['processing', o.fulfillment === 'shipping' ? '📦 Packaging (emails customer)' : 'Start processing']);
       if (['paid', 'processing', 'awaiting_approval'].indexOf(o.status) >= 0 && o.fulfillment === 'pickup') actions.push(['ready_for_pickup', 'Ready for pickup (emails customer)']);
-      if (['paid', 'processing', 'awaiting_approval'].indexOf(o.status) >= 0 && o.fulfillment === 'shipping') actions.push(['shipped', 'Mark shipped (emails customer)']);
+      if (['paid', 'processing', 'awaiting_approval'].indexOf(o.status) >= 0 && o.fulfillment === 'shipping') actions.push(['shipped', '🚚 Sent (emails customer the delivery dates)']);
       if (['ready_for_pickup', 'shipped', 'paid', 'processing'].indexOf(o.status) >= 0 && !unpaidStore) actions.push(['completed', o.fulfillment === 'pickup' ? 'Picked up — complete' : 'Delivered — complete']);
       var pendingSubs = o.substitutions.filter(function (s) { return s.status === 'pending'; });
       app.innerHTML = '<a href="#/orders" class="muted small">← Orders</a><div class="row between"><h1>' + esc(o.code) + '</h1><div class="row">' + fulBadge(o.fulfillment) + statusBadge(o.status) + (o.payment_method === 'store' ? (o.paid_at ? '<span class="badge b-ok">Paid at store</span>' : '<span class="badge b-warn">Pay at pickup — not paid</span>') : '') + '<button class="btn small" id="slipBtn" type="button">📋 Packing list</button><button class="btn small" id="labelBtn" type="button">🏷 Package label</button></div></div>' +
         (unpaidStore && open ? '<div class="alert">The customer pays when they pick up. Collect <b>' + money(o.total_cents) + '</b>' + (o.tax_cents ? ' (Indiana sales tax included)' : '') + ' at the register, then tap <b>Paid & picked up</b>.' + (o.reserve_expires_at ? ' Held until <b>' + when(o.reserve_expires_at) + '</b> — after that the items go back on the shelf by themselves.' : '') + '</div>' : '') +
         (o.payment_method !== 'store' && o.paid_at && o.fulfillment === 'pickup' && open ? '<div class="alert" style="border-color:var(--ok)">Paid online — keep it aside until the customer comes. No time limit.</div>' : '') +
-        (o.fulfillment === 'shipping' && ['paid', 'processing', 'awaiting_approval', 'shipped', 'completed'].indexOf(o.status) >= 0 ? '<div class="card"><h2>📦 USPS delivery</h2>' +
-          (o.has_label ? '<p><span class="badge b-ok">Label ready</span> ' + esc(o.label_service || '') + (o.tracking_number ? ' · Tracking <b>' + esc(o.tracking_number) + '</b>' + (o.tracking_url ? ' <a class="small" href="' + esc(o.tracking_url) + '" target="_blank" rel="noopener">USPS</a>' : '') : '') + '</p>' +
-              (o.tracking_word ? '<p class="muted small">' + esc(o.tracking_word) + (o.tracking_detail ? ' — ' + esc(o.tracking_detail) : '') + '</p>' : '') +
-              '<div class="row"><button class="btn primary" id="uspsLabel">🏷️ Print label</button><button class="btn" id="uspsSlip">📄 Packing slip</button>' +
-              (['paid', 'processing', 'awaiting_approval'].indexOf(o.status) >= 0 ? '<button class="btn" id="uspsGone">📮 Handed to USPS</button>' : '') + (o.tracker_id ? '<button class="btn small" id="uspsTrack">Refresh tracking</button>' : '') + '</div>'
-            : o.label_status === 'buying' ? '<p class="muted">Making the label…</p>'
-            : ['paid', 'processing', 'awaiting_approval'].indexOf(o.status) >= 0 ? (o.label_status === 'failed' ? '<p class="alert bad">The label didn\'t work this time' + (o.label_error ? ': ' + esc(o.label_error) : '') + '. BDT has been told.</p>' : '<p class="muted small">The label is made automatically when the order is paid.</p>') +
-              '<button class="btn primary" id="uspsMake">🏷️ Make the label</button>' : '') +
-          '<p class="muted small">Pack it, stick the label on and leave it at the counter — USPS picks it up at the store. The customer gets tracking and delivery emails by themselves.</p></div>' : '') +
         '<div class="grid g2"><div class="card"><h2>Customer</h2><dl class="kv"><dt>Name</dt><dd>' + esc(o.name) + '</dd><dt>Phone</dt><dd><a href="tel:' + esc(o.phone) + '">' + esc(o.phone) + '</a></dd>' +
         '<dt>Email</dt><dd><a href="mailto:' + esc(o.email) + '">' + esc(o.email) + '</a></dd>' + (addr ? '<dt>Ship to</dt><dd>' + addr + '</dd>' : '<dt>Pickup</dt><dd>In store at Eastland Mall</dd>') +
         (o.notes ? '<dt>Note</dt><dd>' + esc(o.notes) + '</dd>' : '') + (o.eta_date ? '<dt>Arriving</dt><dd><b>' + esc(prettyDay(o.eta_date)) + '</b>' + (o.eta_note ? '<br><span class="muted small">' + esc(o.eta_note) + '</span>' : '') + '</dd>' : '') +
         (o.tracking_number ? '<dt>Tracking</dt><dd>' + esc(o.tracking_carrier || '') + ' ' + esc(o.tracking_number) + '</dd>' : '') + '</dl></div>' +
         '<div class="card"><h2>Payment</h2><dl class="kv"><dt>Subtotal</dt><dd>' + money(o.subtotal_cents) + '</dd>' + (o.shipping_cents ? '<dt>Shipping</dt><dd>' + money(o.shipping_cents) + '</dd>' : '') +
-        '<dt>Tax</dt><dd>' + money(o.tax_cents) + '</dd>' + (o.delivery_fee_cents ? '<dt>Delivery fee</dt><dd class="small muted">' + money(o.delivery_fee_cents) + ' went to Black Daddy Tech for the USPS label</dd>' : '') + '<dt>Total</dt><dd class="money">' + money(o.total_cents) + '</dd>' + (o.refunded_cents ? '<dt>Refunded</dt><dd>' + money(o.refunded_cents) + '</dd>' : '') +
+        '<dt>Tax</dt><dd>' + money(o.tax_cents) + '</dd><dt>Total</dt><dd class="money">' + money(o.total_cents) + '</dd>' + (o.refunded_cents ? '<dt>Refunded</dt><dd>' + money(o.refunded_cents) + '</dd>' : '') +
         (o.discount_cents ? '<dt>Sale savings</dt><dd>' + money(o.discount_cents) + '</dd>' : '') + '<dt>Payment</dt><dd>' + (o.payment_method === 'store' ? (o.paid_at ? 'Paid at the store (' + esc((o.payment_status || '').replace('PAID_IN_STORE_', '').toLowerCase()) + ')' : 'Pay at pickup — not paid yet') : o.card_last4 ? esc(o.card_brand || 'Card') + ' •••• ' + esc(o.card_last4) : '—') + '</dd><dt>Placed</dt><dd>' + when(o.created_at) + '</dd>' + (o.paid_at ? '<dt>Paid</dt><dd>' + when(o.paid_at) + '</dd>' : '') +
         (o.square_payment_id ? '<dt>Square</dt><dd class="small muted">' + esc(o.square_payment_id) + '</dd>' : '') + '</dl></div></div>' +
         '<div class="card"><h2>Items</h2><div class="list">' + o.items.map(function (it) {
@@ -917,15 +910,8 @@
         '<div class="grid g2"><div class="card"><h2>History</h2><ul class="timeline">' + o.events.map(function (e) { return '<li><b>' + when(e.at) + ' · ' + esc(e.actor) + '</b>' + esc(e.action.replace(/_/g, ' ')) + (e.detail ? ' — ' + esc(e.detail) : '') + '</li>'; }).join('') + '</ul></div>' +
         '<div class="card"><h2>Emails</h2>' + (o.emails.length ? '<table class="simple">' + o.emails.map(function (m) { return '<tr><td><a href="#/outbox?id=' + m.id + '">' + esc(m.subject) + '</a><br><span class="muted small">' + esc(m.to_email) + ' · ' + when(m.created_at) + '</span></td><td>' + mailBadge(m.status) + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">None.</p>') + '</div></div>';
 
-      var labelUrl = '/api/admin/orders/' + o.id + '/label', slipUrl = '/api/admin/orders/' + o.id + '/packing-slip?print=1';
-      if ($('#uspsLabel')) $('#uspsLabel').onclick = function () { window.open(labelUrl, '_blank', 'noopener'); };
-      if ($('#uspsSlip')) $('#uspsSlip').onclick = function () { window.open(slipUrl, '_blank', 'noopener'); };
-      if ($('#uspsMake')) $('#uspsMake').onclick = function () { act($('#uspsMake'), api('/admin/orders/' + o.id + '/label', { method: 'POST' }), 'Label ready').then(function () { viewOrder(id); }); };
-      if ($('#uspsGone')) $('#uspsGone').onclick = function () { act($('#uspsGone'), api('/admin/orders/' + o.id + '/dropped-off', { method: 'POST' }), 'Marked shipped — the customer got the tracking email').then(function () { viewOrder(id); }); };
-      if ($('#uspsTrack')) $('#uspsTrack').onclick = function () { act($('#uspsTrack'), api('/admin/orders/' + o.id + '/track', { method: 'POST' }), 'Tracking updated').then(function () { viewOrder(id); }); };
       $$('[data-st]').forEach(function (b) { b.onclick = function () {
         var to = b.dataset.st;
-        if (to === 'shipped' && o.has_label) { act(b, api('/admin/orders/' + o.id + '/dropped-off', { method: 'POST' }), 'Marked shipped — the customer got the tracking email').then(function () { viewOrder(id); }); return; }
         if (to === 'shipped') { etaModal(o, id, true); return; }
         act(b, api('/admin/orders/' + o.id + '/status', { method: 'POST', body: { status: to } }), 'Updated').then(function () { viewOrder(id); });
       }; });
@@ -1144,19 +1130,16 @@
     api('/admin/settings').then(function (r) {
       var s = r.settings, q = r.square, tiers = []; try { tiers = JSON.parse(s.shipping_tiers || '[]'); } catch (e) {}
       var isNatan = me.kind === 'main';
-      var sqMsg = !(isNatan || me.kind === 'developer') ? '' : qs.get('square') === 'connected' ? '<p class="alert" style="border-color:var(--ok)">Square is connected. Next: tap "Send all products to Square".</p>' : qs.get('square') === 'error' ? '<p class="alert bad">Square could not connect. Please try again. If it keeps happening, tell Israel.</p>' : qs.get('square') === 'denied' ? '<p class="alert">You did not allow access on Square\'s page, so nothing changed.</p>' : '';
+      var sqMsg = !isNatan ? '' : qs.get('square') === 'connected' ? '<p class="alert" style="border-color:var(--ok)">Square is connected. Next: tap "Send all products to Square".</p>' : qs.get('square') === 'error' ? '<p class="alert bad">Square could not connect. Please try again. If it keeps happening, tell Israel.</p>' : qs.get('square') === 'denied' ? '<p class="alert">You did not allow access on Square\'s page, so nothing changed.</p>' : '';
       var sqBody;
       if (!isNatan) {
         // Everyone except Natan only sees whether Square is connected.
-        sqBody = q.connected ? '<p><span class="badge b-ok">✓ Square connected</span> ' + esc(q.locationName || '') + '</p>' +
-            (me.kind === 'developer' ? (q.feeReady ? '<p><span class="badge b-ok">✓ Delivery fee goes to Black Daddy Tech</span></p>'
-              : '<p class="alert">The delivery-fee permission is not on yet, so delivery fees stay in the store\'s Square account. Tap below and sign in with the <b>Ageless</b> Square account, then tap Allow.</p><button class="btn primary big" id="conn">Update Square permissions</button>') : '')
+        sqBody = q.connected ? '<p><span class="badge b-ok">✓ Square connected</span> ' + esc(q.locationName || '') + '</p>'
           : '<p><span class="badge b-warn">Waiting for Natan to connect Square</span></p><p class="muted small">Only Natan can connect Square, from his own login.</p>';
       } else if (!q.appConfigured) {
         sqBody = '<p>Online card payments are not ready yet. Israel is finishing this part.</p>';
       } else if (q.connected) {
-        sqBody = (q.feeReady ? '' : '<p class="alert">One quick step: tap <b>Update Square permissions</b>, then tap <b>Allow</b> on Square\'s page. This lets the delivery fee customers pay go to Black Daddy Tech, who buys your USPS shipping labels. Your product money and the Indiana sales tax still come straight to you.</p><button class="btn primary big" id="conn">Update Square permissions</button><div class="sep"></div>') +
-          '<p><span class="badge b-ok">✓ Connected</span> ' + esc(q.locationName || '') + '<br><span class="muted small">Since ' + when(q.connectedAt) + '. Money from website orders goes straight into your Square account.</span></p>' +
+        sqBody = '<p><span class="badge b-ok">✓ Connected</span> ' + esc(q.locationName || '') + '<br><span class="muted small">Since ' + when(q.connectedAt) + '. Money from website orders goes straight into your Square account.</span></p>' +
           (q.locations.length > 1 ? '<label>Store location<select id="loc">' + q.locations.map(function (l) { return '<option value="' + esc(l.id) + '"' + (l.id === q.locationId ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('') + '</select></label>' : '') +
           '<div class="row" style="margin-top:10px"><button class="btn primary" id="pushAll">Send all products to Square</button><button class="btn" id="pullStock">Get stock & prices from Square</button><button class="btn" id="imp">Import items from Square</button></div>' +
           '<div class="sep"></div><button class="btn danger small" id="disc">Disconnect Square</button>';
@@ -1169,12 +1152,12 @@
         '<label class="check"><input type="checkbox" name="pickup_enabled"' + (s.pickup_enabled === '1' ? ' checked' : '') + '> Offer in-store pickup</label>' +
         '<label>Pickup instructions (shown at checkout and in emails)<textarea name="pickup_instructions" rows="2">' + esc(s.pickup_instructions) + '</textarea></label>' +
         '<label class="check"><input type="checkbox" name="shipping_enabled"' + (s.shipping_enabled === '1' ? ' checked' : '') + '> Offer home delivery (US only)</label>' +
-        '<div class="grid g2"><label>Shipping price rule<select name="shipping_mode"><option value="flat"' + (s.shipping_mode !== 'tiers' ? ' selected' : '') + '>One flat rate</option><option value="tiers"' + (s.shipping_mode === 'tiers' ? ' selected' : '') + '>Rate by order total</option></select></label>' +
+        '<div class="grid g2"><label>Delivery fee<select name="shipping_mode"><option value="flat"' + (s.shipping_mode !== 'tiers' ? ' selected' : '') + '>One flat rate</option><option value="tiers"' + (s.shipping_mode === 'tiers' ? ' selected' : '') + '>Rate by order total</option></select></label>' +
         '<label>Flat rate ($)<input name="shipping_flat_cents" inputmode="decimal" value="' + esc(dollars(s.shipping_flat_cents)) + '" placeholder="e.g. 8.00"></label></div>' +
         '<div id="tiers"><p class="muted small">Rate by order total: each row = "orders from $X pay $Y shipping".</p><table class="vtable"><tbody id="tb"></tbody></table><button type="button" class="btn small" id="addT">+ Add row</button></div>' +
         '<label>Free shipping on orders over ($, optional)<input name="shipping_free_over_cents" inputmode="decimal" value="' + esc(dollars(s.shipping_free_over_cents)) + '"></label>' +
         '<label>Shipping note (shown at checkout)<input name="shipping_note" value="' + esc(s.shipping_note) + '"></label>' +
-        '<p class="muted small">Delivery only appears on the website once Square is connected, because delivery orders must be paid online.</p>' +
+        '<p class="muted small">Home delivery appears on the website once Square is connected and a delivery fee is set above. The delivery fee is paid to you with the order. You pack and ship the order yourself, then tap <b>Packaging</b> and <b>Sent</b> on the order so the customer gets the emails.</p>' +
         '<h2 style="margin-top:8px">Paying & timing</h2>' +
         '<label class="check"><input type="checkbox" name="pay_in_store_enabled"' + (s.pay_in_store_enabled === '1' ? ' checked' : '') + '> Let pickup customers pay at the store (cash or card at the counter)</label>' +
         '<p class="muted small">While Square is not connected, pay-at-pickup is the only way to order, so it stays on.</p>' +
@@ -1183,21 +1166,6 @@
         '<label>Usual delivery time in business days (pre-fills the arrival day when you mark an order shipped)<input name="delivery_days" type="number" min="1" max="30" value="' + esc(s.delivery_days || '4') + '"></label>' +
         '<label>Hold "reserve, pay at the store" orders for (hours) — after that the items go back on the shelf by themselves<input name="reserve_hold_hours" type="number" min="1" max="168" value="' + esc(s.reserve_hold_hours || '48') + '"></label>' +
         '<p class="muted small">Pickup orders paid online have no time limit.</p>' +
-        '<h2 style="margin-top:8px">Delivery labels (USPS)</h2>' +
-        '<p class="muted small">Delivery prices come live from USPS for each address. The label is bought automatically when an order is paid, and USPS is booked to pick up packages at the store. The delivery fee pays for the label (it goes to Black Daddy Tech); you keep the product price and the Indiana sales tax. The flat rate above is only a backup.</p>' +
-        '<label class="check"><input type="checkbox" name="label_auto"' + (s.label_auto !== 'off' ? ' checked' : '') + '> Make the shipping label automatically when an order is paid</label>' +
-        '<label class="check"><input type="checkbox" name="auto_pickup"' + (s.auto_pickup !== 'off' ? ' checked' : '') + '> Book the USPS pickup at the store automatically</label>' +
-        '<label>Note for the USPS driver<input name="carrier_pickup_note" maxlength="120" value="' + esc(s.carrier_pickup_note) + '"></label>' +
-        '<div class="grid g2"><label>Label paper<select name="label_format"><option value="4x6"' + (s.label_format !== 'letter' ? ' selected' : '') + '>4×6 label printer</option><option value="letter"' + (s.label_format === 'letter' ? ' selected' : '') + '>Regular letter paper</option></select></label>' +
-        '<label>Usual box size (inches, L×W×H)<input name="parcel_in" value="' + esc(s.parcel_in || '10x8x4') + '"></label></div>' +
-        '<div class="grid g2"><label>Usual item weight (grams)<input name="item_weight_grams" type="number" min="1" value="' + esc(s.item_weight_grams || '200') + '"></label>' +
-        '<label>Box & packing weight (grams)<input name="packaging_weight_grams" type="number" min="0" value="' + esc(s.packaging_weight_grams || '60') + '"></label></div>' +
-        '<p class="muted small" style="margin-bottom:4px"><b>Ship from</b> (printed on every label; USPS picks up here)</p>' +
-        '<div class="grid g2"><label>Name<input name="ship_from_name" value="' + esc(s.ship_from_name) + '"></label><label>Phone<input name="ship_from_phone" value="' + esc(s.ship_from_phone) + '"></label></div>' +
-        '<label>Street<input name="ship_from_street1" value="' + esc(s.ship_from_street1) + '"></label>' +
-        '<label>Suite / mall unit (optional)<input name="ship_from_street2" value="' + esc(s.ship_from_street2) + '"></label>' +
-        '<div class="grid g2"><label>City<input name="ship_from_city" value="' + esc(s.ship_from_city) + '"></label><label>State<input name="ship_from_state" maxlength="2" value="' + esc(s.ship_from_state) + '"></label></div>' +
-        '<label>ZIP<input name="ship_from_zip" value="' + esc(s.ship_from_zip) + '"></label>' +
         '<h2 style="margin-top:8px">Sale</h2>' +
         (r.saleActive ? '<p><span class="badge b-ok">Live now</span> ' + esc(r.saleActive.label) + '</p>' : '') +
         '<label class="check"><input type="checkbox" name="sale_enabled"' + (s.sale_enabled === '1' ? ' checked' : '') + '> Sale is on</label>' +
@@ -1236,10 +1204,6 @@
           shipping_flat_cents: f.shipping_flat_cents.value, shipping_free_over_cents: f.shipping_free_over_cents.value, shipping_note: f.shipping_note.value, store_email: f.store_email.value, store_phone: f.store_phone.value, hold_minutes: f.hold_minutes.value,
           shipping_tiers: $$('tr', tb).filter(function (tr) { return $('[name=trate]', tr).value !== ''; }).map(function (tr) { return { min: $('[name=tmin]', tr).value || '0', rate: $('[name=trate]', tr).value }; }),
           pay_in_store_enabled: f.pay_in_store_enabled.checked, pickup_ready_text: f.pickup_ready_text.value, shipping_time_text: f.shipping_time_text.value, delivery_days: f.delivery_days.value, reserve_hold_hours: f.reserve_hold_hours.value,
-          label_auto: f.label_auto.checked ? 'on' : 'off', auto_pickup: f.auto_pickup.checked ? 'on' : 'off', carrier_pickup_note: f.carrier_pickup_note.value, label_format: f.label_format.value,
-          parcel_in: f.parcel_in.value, item_weight_grams: f.item_weight_grams.value, packaging_weight_grams: f.packaging_weight_grams.value,
-          ship_from_name: f.ship_from_name.value, ship_from_phone: f.ship_from_phone.value, ship_from_street1: f.ship_from_street1.value, ship_from_street2: f.ship_from_street2.value,
-          ship_from_city: f.ship_from_city.value, ship_from_state: f.ship_from_state.value, ship_from_zip: f.ship_from_zip.value,
           sale_enabled: f.sale_enabled.checked, sale_percent: f.sale_percent.value, sale_category_id: f.sale_category_id.value, sale_label: f.sale_label.value, sale_ends: f.sale_ends.value,
           bestsellers_enabled: f.bestsellers_enabled.checked, site_announcement: f.site_announcement.value, marquee_items: f.marquee_items.value.split('\n'), store_address: f.store_address.value,
           store_hours: $$('tr', hb).map(function (tr) { return [$('[name=hday]', tr).value, $('[name=htime]', tr).value]; }) };
@@ -1418,7 +1382,6 @@
   }
   function viewMore() {
     var links = [];
-    if (can('orders')) links.push(['#/shipping', '📦 Shipping (USPS labels)']);
     if (can('products')) links.push(['#/categories', 'Categories']);
     if (can('orders')) links.push(['#/outbox', 'Emails']);
     if (can('settings')) links.push(['#/settings', 'Settings & Square']);
