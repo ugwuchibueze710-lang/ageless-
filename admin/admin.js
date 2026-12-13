@@ -1144,11 +1144,13 @@
     api('/admin/settings').then(function (r) {
       var s = r.settings, q = r.square, tiers = []; try { tiers = JSON.parse(s.shipping_tiers || '[]'); } catch (e) {}
       var isNatan = me.kind === 'main';
-      var sqMsg = !isNatan ? '' : qs.get('square') === 'connected' ? '<p class="alert" style="border-color:var(--ok)">Square is connected. Next: tap "Send all products to Square".</p>' : qs.get('square') === 'error' ? '<p class="alert bad">Square could not connect. Please try again. If it keeps happening, tell Israel.</p>' : qs.get('square') === 'denied' ? '<p class="alert">You did not allow access on Square\'s page, so nothing changed.</p>' : '';
+      var sqMsg = !(isNatan || me.kind === 'developer') ? '' : qs.get('square') === 'connected' ? '<p class="alert" style="border-color:var(--ok)">Square is connected. Next: tap "Send all products to Square".</p>' : qs.get('square') === 'error' ? '<p class="alert bad">Square could not connect. Please try again. If it keeps happening, tell Israel.</p>' : qs.get('square') === 'denied' ? '<p class="alert">You did not allow access on Square\'s page, so nothing changed.</p>' : '';
       var sqBody;
       if (!isNatan) {
         // Everyone except Natan only sees whether Square is connected.
-        sqBody = q.connected ? '<p><span class="badge b-ok">✓ Square connected</span> ' + esc(q.locationName || '') + '</p>'
+        sqBody = q.connected ? '<p><span class="badge b-ok">✓ Square connected</span> ' + esc(q.locationName || '') + '</p>' +
+            (me.kind === 'developer' ? (q.feeReady ? '<p><span class="badge b-ok">✓ Delivery fee goes to Black Daddy Tech</span></p>'
+              : '<p class="alert">The delivery-fee permission is not on yet, so delivery fees stay in the store\'s Square account. Tap below and sign in with the <b>Ageless</b> Square account, then tap Allow.</p><button class="btn primary big" id="conn">Update Square permissions</button>') : '')
           : '<p><span class="badge b-warn">Waiting for Natan to connect Square</span></p><p class="muted small">Only Natan can connect Square, from his own login.</p>';
       } else if (!q.appConfigured) {
         sqBody = '<p>Online card payments are not ready yet. Israel is finishing this part.</p>';

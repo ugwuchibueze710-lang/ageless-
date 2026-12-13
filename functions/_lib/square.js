@@ -50,10 +50,11 @@ export async function isConnected(env) {
   return !!(c && c.locationId && c.env === squareEnv(env) && appConfigured(env));
 }
 
-export async function authorizeUrl(env, redirectUri) {
+// sameMerchant: a permissions update (from the developer login) may only re-connect the Square account already connected.
+export async function authorizeUrl(env, redirectUri, sameMerchant = false) {
   if (!appConfigured(env)) fail(400, 'Square app credentials are not set on the server yet.');
   const state = token(18);
-  await setSetting(env, 'sq_oauth_state', state + '|' + (Date.now() + 15 * 60e3));
+  await setSetting(env, 'sq_oauth_state', state + '|' + (Date.now() + 15 * 60e3) + (sameMerchant ? '|same' : ''));
   const u = new URL(base(env) + '/oauth2/authorize');
   u.searchParams.set('client_id', env.SQUARE_APP_ID);
   u.searchParams.set('scope', SCOPES.join(' '));
@@ -65,7 +66,7 @@ export async function authorizeUrl(env, redirectUri) {
 
 export async function completeOAuth(env, codeParam, state, redirectUri) {
   const s = await getSettings(env);
-  const [want, exp] = String(s.sq_oauth_state || '').split('|');
+  const [want, exp, same] = String(s.sq_oauth_state || '').split('|');
   if (!want || !state || !timingSafeEqual(want, state) || Date.now() > Number(exp)) fail(400, 'Square connection link expired. Please click Connect Square again.');
   await setSetting(env, 'sq_oauth_state', '');
   const body = { client_id: env.SQUARE_APP_ID, client_secret: env.SQUARE_APP_SECRET, code: codeParam, grant_type: 'authorization_code' };
@@ -73,6 +74,10 @@ export async function completeOAuth(env, codeParam, state, redirectUri) {
   const r = await fetch(base(env) + '/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Square-Version': VERSION }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) { await log(env, 'error', 'Square OAuth token exchange failed', j); fail(502, 'Square did not accept the connection. Please try again.'); }
+  if (same === 'same' && s.sq_merchant_id && j.merchant_id && j.merchant_id !== s.sq_merchant_id) {
+    await log(env, 'warn', 'Square permissions update refused: a different Square account was used', { merchant: j.merchant_id });
+    fail(400, 'That was a different Square account. Sign in with the Ageless Square account to update the permissions.');
+  }
   await storeTokens(env, j);
   // Whether Natan allowed the delivery-fee split (Square app fee to BDT, which pays for the shipping labels).
   await setSetting(env, 'sq_fee_ok', (await tokenScopes(env, j.access_token)).includes(FEE_SCOPE) ? '1' : '');

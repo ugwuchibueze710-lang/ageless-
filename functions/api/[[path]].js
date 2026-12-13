@@ -1826,8 +1826,12 @@ on('POST', '/admin/square/location', async ({ env, request }) => {
 });
 on('GET', '/admin/square/connect', async ({ env, request }) => {
   const me = await requireStaff(env, request, 'settings');
-  if (me.kind !== 'main') fail(403, 'Only Natan can connect Square.');
-  return json({ url: await sq.authorizeUrl(env, `${siteUrl(request, env)}/api/square/callback`) });
+  // Natan connects Square. The developer may only refresh the permissions of the Square account already connected
+  // (e.g. the delivery-fee permission); the callback refuses any other Square account.
+  const s = await getSettings(env);
+  const devUpdate = me.kind === 'developer' && !!s.sq_merchant_id && await sq.isConnected(env);
+  if (me.kind !== 'main' && !devUpdate) fail(403, 'Only Natan can connect Square.');
+  return json({ url: await sq.authorizeUrl(env, `${siteUrl(request, env)}/api/square/callback`, me.kind !== 'main') });
 });
 on('POST', '/admin/square/disconnect', async ({ env, request }) => {
   const me = await requireStaff(env, request, 'settings');
