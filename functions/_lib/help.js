@@ -40,12 +40,21 @@ export async function conversation(env, me) {
     : [];
   await env.DB.prepare(`UPDATE bdt_messages SET read_at = ? WHERE read_at IS NULL AND reply_to IN (SELECT 'ag_help_' || id FROM help_messages WHERE staff_id = ?)`).bind(nowIso(), me.id).run();
   const items = [
-    ...sent.map((m) => ({ kind: 'out', id: m.id, by: m.staff_name, mine: m.staff_id === me.id, body: m.body, at: m.created_at, status: m.status, error: m.error || null,
+    // An 'opener' only holds a conversation BDT started; there is nothing of theirs to show.
+    ...sent.filter((m) => m.status !== 'opener').map((m) => ({ kind: 'out', id: m.id, by: m.staff_name, mine: m.staff_id === me.id, body: m.body, at: m.created_at, status: m.status, error: m.error || null,
       files: parse(m.files).map((f) => ({ ref: f.ref, kind: f.kind, name: f.name, size: f.size, status: f.status })) })),
     ...replies.map((r) => ({ kind: 'in', id: r.id, body: r.body || '', at: r.sent_at || r.received_at,
       files: parse(r.files).map((f) => ({ ref: f.ref, kind: f.kind, name: f.filename || f.ref, url: `/api/admin/help/reply-file/${r.id}/${encodeURIComponent(f.ref)}` })) })),
   ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
   return { connected: !!link, items };
+}
+
+/** BDT writes to the store's owner first (BDT Admin → Message owners). Returns what its message hangs on, or null when the owner has no account yet. */
+export async function openForOwner(env) {
+  const owner = await env.DB.prepare("SELECT id, name FROM staff WHERE kind = 'main' AND active = 1").first();
+  if (!owner) return null;
+  const row = await env.DB.prepare("INSERT INTO help_messages (staff_id, staff_name, status, created_at) VALUES (?, ?, 'opener', ?) RETURNING id").bind(owner.id, owner.name || '', nowIso()).first();
+  return remoteId(row.id);
 }
 
 /** A message right after BDT answered this person continues that conversation in BDT. */
