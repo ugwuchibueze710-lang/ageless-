@@ -1861,9 +1861,14 @@ on('POST', '/it/bdt/messages', async ({ env, request }) => {
   const files = (Array.isArray(b.attachments) ? b.attachments : []).slice(0, 10)
     .filter((a) => a && /^[A-Za-z0-9._-]{1,80}$/.test(String(a.ref || '')) && ['image', 'audio', 'video'].includes(a.kind))
     .map((a) => ({ ref: String(a.ref), kind: a.kind, mime: str(a.mime, 80), filename: str(a.filename, 120), size: int(a.size) }));
+  const toOwner = b.to === 'owner', id = str(b.id, 80) || null;
+  // The same message again (a retry) is already in the owner's Assistant.
+  if (toOwner && id && await env.DB.prepare('SELECT id FROM bdt_messages WHERE remote_id = ?').bind(id).first()) return json({ ok: true, shown: 'owner' });
+  const hangsOn = toOwner ? await help.openForOwner(env) : str(b.inReplyTo?.remoteId, 120) || null;
+  if (toOwner && !hangsOn) fail(409, "The owner's account isn't set up yet.");
   await env.DB.prepare('INSERT OR IGNORE INTO bdt_messages (remote_id, from_name, body, sent_at, received_at, reply_to, files) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(str(b.id, 80) || null, str(b.from?.name, 80) || 'BDT', text(b.body, 20000), str(b.sentAt, 40) || nowIso(), nowIso(), str(b.inReplyTo?.remoteId, 120) || null, JSON.stringify(files)).run();
-  return json({ ok: true });
+    .bind(id, str(b.from?.name, 80) || 'BDT', text(b.body, 20000), str(b.sentAt, 40) || nowIso(), nowIso(), hangsOn, JSON.stringify(files)).run();
+  return json({ ok: true, ...(toOwner ? { shown: 'owner' } : {}) });
 });
 
 // ---------- "Message BDT" tab in the admin assistant (every staff member) ----------
